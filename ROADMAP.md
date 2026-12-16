@@ -18,7 +18,7 @@ Home Assistant Green                        fridge-vision : mouvement, tampon,
                                             Agent inventaire, étape 2
 ```
 
-La passerelle Tailscale est une proposition : elle attend l'accord de Louis. Conséquences : la vidéo sort en continu de la maison (chiffrée par Tailscale), et une coupure Internet arrête la détection.
+Passerelle Tailscale activée le 2026-12-16 avec l'accord de Louis, limitée à 192.168.1.26/32. Conséquences : la vidéo sort en continu de la maison (chiffrée par Tailscale), et une coupure Internet arrête la détection.
 
 
 **Principe clé :** le service ne dépend d'aucun modèle de caméra. Il ne connaît qu'une URL RTSP, ce qui permet de passer plus tard à une caméra plus résolue (Reolink E1 Zoom, Tapo C120…) sans rien changer au code.
@@ -58,19 +58,19 @@ La passerelle Tailscale est une proposition : elle attend l'accord de Louis. Con
 
 ### Phase 0 — Préparation
 - [ ] Caméra : RTSP activé, IP fixe réservée dans la box, flux testé dans VLC
-- [ ] Accès du VPS à la caméra par Tailscale (accord de Louis requis)
-- [ ] VPS : go2rtc et `fridge-vision` déployés dans Dokploy, page accessible par Tailscale uniquement
-- [ ] Repo `fridge-vision` créé avec ce fichier et `CLAUDE.md`
+- [x] Accès du VPS à la caméra par Tailscale
+- [x] VPS : go2rtc et `fridge-vision` déployés dans Dokploy, page accessible par Tailscale uniquement
+- [x] Repo `FridgeIO` créé avec ce fichier et `CLAUDE.md`
 - [ ] Clé API Gemini et token du bot Telegram dans `.env`
-- [ ] (Peut attendre la phase 3) Grocy sur le VPS via Dokploy, accessible uniquement par Tailscale, avec sauvegarde de la base
+- [x] Grocy sur le VPS via Dokploy, accessible uniquement par Tailscale, avec sauvegarde de la base
 
 **Critère de sortie :** le flux de la caméra est lisible depuis le VPS via go2rtc.
 
 ### Phase 1 — POC capture
 - [ ] Positionner la caméra au-dessus de la porte, angle vers le bas (support imprimé en 3D)
-- [ ] Le service lit le flux, garde un tampon circulaire d'environ 5 s
-- [ ] Détection d'ouverture : mouvement dans la zone de la porte, avec un seuil réglable
-- [ ] À chaque événement : export des images (pré-roll + pendant), score de netteté, top N dans `data/sessions/<timestamp>/`
+- [x] Le service lit le flux, garde un tampon circulaire d'environ 5 s
+- [x] Détection d'ouverture (codée, à régler sur de vraies ouvertures) : mouvement dans la zone de la porte, avec un seuil réglable
+- [x] À chaque événement : export des images (pré-roll + pendant), score de netteté, top N dans `data/sessions/<timestamp>/`
 
 **Critère de sortie :**
 - les ouvertures sont détectées dans au moins 90 % des cas, avec peu de faux déclenchements ;
@@ -78,7 +78,7 @@ La passerelle Tailscale est une proposition : elle attend l'accord de Louis. Con
 
 ### Phase 2 — POC identification — GO / NO-GO
 - [ ] 20 produits test, prompt et schéma JSON (section 6)
-- [ ] Script `eval` qui rejoue les sessions et écrit `eval/results.csv`
+- [x] Script `eval` qui rejoue les sessions et écrit `eval/results.csv`
 
 **Critère de sortie :**
 - au moins 80 % de produits reconnus ;
@@ -88,7 +88,7 @@ La passerelle Tailscale est une proposition : elle attend l'accord de Louis. Con
 Sinon, changer de caméra (Reolink E1 Zoom) ou passer au plan B.
 
 ### Phase 3 — Inventaire
-- [ ] Grocy sur le VPS (si ce n'est pas fait), sur le même réseau Docker que `fridge-vision`
+- [x] Grocy sur le VPS, sur le même réseau Docker que `fridge-vision`
 - [ ] Faire correspondre le libellé Gemini à un produit Grocy (recherche floue, sinon création)
 - [ ] Entrée → `add`, sortie → `consume`
 - [ ] File d'attente locale si Grocy est injoignable
