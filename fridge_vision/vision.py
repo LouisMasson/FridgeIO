@@ -22,10 +22,11 @@ log = logging.getLogger("fridge_vision.vision")
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DIRECTIONS = ("in", "out", "unknown")
 MAX_ATTEMPTS = 3
+FALLBACK_MODEL = "gemini-2.5-flash"  # used when the main model is overloaded or slow
 RECENT_SECONDS = 3600  # older sessions are only sent on purpose, with eval --rerun
 
 PROMPT = """Ces images, dans l'ordre chronologique, viennent d'une caméra fixée au-dessus de la porte \
-d'un réfrigérateur. Liste uniquement les produits qu'une personne met dans le réfrigérateur ou en sort.
+d'un réfrigérateur. Liste uniquement les produits qu'une personne manipule : tenus en main, posés, mis dans le réfrigérateur ou sortis.
 - N'inclus pas les produits qui restent rangés.
 - direction : "in" si le produit entre, "out" s'il sort, "unknown" si ce n'est pas visible.
 - brand et variant : seulement si tu les lis ou les reconnais avec certitude, sinon une chaîne vide.
@@ -85,10 +86,21 @@ def parse(text: str) -> dict:
 
 class GeminiProvider:
     def __init__(self, key: str, model: str, transport: httpx.BaseTransport | None = None):
-        self.name = model
-        self.client = httpx.Client(timeout=60, transport=transport, headers={"x-goog-api-key": key})
+        self.name = model  # the model that gave the last answer
+        self.models = list(dict.fromkeys([model, FALLBACK_MODEL]))
+        self.client = httpx.Client(timeout=30, transport=transport, headers={"x-goog-api-key": key})
 
     def analyse(self, images: list[bytes]) -> str:
+        for model in self.models:
+            self.name = model
+            try:
+                return self._ask(model, images)
+            except VisionError as error:
+                last = error
+                log.info("model %s: %s", model, error)
+        raise last
+
+    def _ask(self, model: str, images: list[bytes]) -> str:
         parts = [{"text": PROMPT}] + [
             {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(i).decode()}} for i in images]
         body = {
@@ -96,7 +108,7 @@ class GeminiProvider:
             "generationConfig": {"responseFormat": {"text": {"mimeType": "APPLICATION_JSON", "schema": SCHEMA}}},
         }
         try:
-            response = self.client.post(URL.format(model=self.name), json=body)
+            response = self.client.post(URL.format(model=model), json=body)
         except httpx.HTTPError as error:
             raise VisionError(f"network error ({type(error).__name__})") from None
         if response.status_code != 200:
@@ -120,6 +132,7 @@ def analyse_session(path: Path, provider: VisionProvider, now: float) -> dict:
     try:
         session = read_json(path / "session.json") or {}
         raw = provider.analyse([(path / f["file"]).read_bytes() for f in session.get("frames", [])])
+        result["model"] = provider.name  # may be the fallback
         result["raw"] = raw[:20000]
         result.update(parse(raw))
     except (VisionError, OSError) as error:
