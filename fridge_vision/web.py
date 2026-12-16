@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from pydantic import BaseModel, Field
 
-from .eval import GOALS, evaluate, rate
+from .eval import GOALS, VERDICTS, evaluate, rate
 from .storage import SESSION_ID, Roi, load_roi, read_json, save_roi, write_json
 
 STATIC = Path(__file__).parent / "static"
@@ -22,6 +22,12 @@ class Label(BaseModel):
     product: str | None = Field(None, max_length=80)
     brand: str | None = Field(None, max_length=80)
     direction: Literal["in", "out"] | None = None
+    # What Louis thinks of the answer dated verdict_at
+    product_ok: bool | None = None
+    brand_ok: bool | None = None
+    direction_ok: bool | None = None
+    nothing_passed: bool | None = None
+    verdict_at: float | None = None
 
 
 def create_app(data_dir: Path, password: str) -> FastAPI:
@@ -74,7 +80,7 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
                 vision = read_json(path / "vision.json") or {}
                 sessions.append({
                     **session, "readable": label.get("readable"), "label": label,
-                    "vision": {k: vision.get(k) for k in ("items", "notes", "error")} if vision else None,
+                    "vision": {k: vision.get(k) for k in ("at", "items", "notes", "error")} if vision else None,
                 })
         rows = evaluate(data_dir)
         return {
@@ -86,6 +92,7 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
             "total": len(sessions),
             "readable": sum(s["readable"] is True for s in sessions),
             "labelled": sum(s["readable"] is not None for s in sessions),
+            "useless": sum(s["label"].get("nothing_passed") is True for s in sessions),
         }
 
     @app.get("/latest.jpg")
@@ -114,7 +121,10 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
     @app.put("/api/sessions/{session_id}/label")
     def set_label(session_id: str, label: Label):
         path = session_dir(session_id) / "label.json"
-        write_json(path, {**(read_json(path) or {}), **label.model_dump(exclude_unset=True)})
+        previous, changes = read_json(path) or {}, label.model_dump(exclude_unset=True)
+        if "verdict_at" in changes and changes["verdict_at"] != previous.get("verdict_at"):
+            previous = {k: v for k, v in previous.items() if k not in VERDICTS}  # they judged another answer
+        write_json(path, {**previous, **changes})
         return {"ok": True}
 
     return app
