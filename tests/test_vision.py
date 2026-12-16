@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from fridge_vision import web
 from fridge_vision.eval import compare, evaluate, rate, same
 from fridge_vision.storage import read_json, write_json
-from fridge_vision.vision import Budget, GeminiProvider, VisionError, analyse_session, parse, pending, provider_from_env
+from fridge_vision.vision import (
+    MAX_ATTEMPTS, Budget, GeminiProvider, VisionError, analyse_session, parse, pending, provider_from_env,
+)
 
 ITEM = {"product": "Yaourts", "brand": "Danone", "variant": "nature", "quantity": 4,
         "direction": "in", "confidence": 0.9, "evidence_frame": 1}
@@ -77,7 +79,7 @@ def test_only_recent_sessions_are_sent_and_retries_stop(tmp_path):
     assert pending(tmp_path, 1010) == [path]
     assert pending(tmp_path, 1000 + 7200) == []
     now = 1010
-    for attempt in (1, 2, 3):
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         assert analyse_session(path, Fake(VisionError("HTTP 500")), now)["attempts"] == attempt
         now += 600
     assert pending(tmp_path, now) == []
@@ -129,13 +131,13 @@ def test_labels_are_merged(tmp_path):
 def test_overloaded_model_falls_back():
     import httpx
 
-    from fridge_vision.vision import FALLBACK_MODEL, GeminiProvider
+    from fridge_vision.vision import FALLBACK_MODELS, GeminiProvider
 
     def handler(request):
-        if FALLBACK_MODEL not in request.url.path:
+        if FALLBACK_MODELS[-1] not in request.url.path:
             return httpx.Response(503)
         return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
 
     provider = GeminiProvider("test-key", "gemini-main", transport=httpx.MockTransport(handler))
     assert provider.analyse([b"x"]) == "{}"
-    assert provider.name == FALLBACK_MODEL
+    assert provider.name == FALLBACK_MODELS[-1]
