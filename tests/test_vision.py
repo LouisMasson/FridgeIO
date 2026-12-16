@@ -124,3 +124,18 @@ def test_labels_are_merged(tmp_path):
     assert client.put(url, json={"product": "lait", "brand": "", "direction": None}).status_code == 200
     assert read_json(path / "label.json") == {"readable": True, "product": "lait", "brand": "", "direction": None}
     assert client.put(url, json={"direction": "up"}).status_code == 422
+
+
+def test_overloaded_model_falls_back():
+    import httpx
+
+    from fridge_vision.vision import FALLBACK_MODEL, GeminiProvider
+
+    def handler(request):
+        if FALLBACK_MODEL not in request.url.path:
+            return httpx.Response(503)
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "{}"}]}}]})
+
+    provider = GeminiProvider("test-key", "gemini-main", transport=httpx.MockTransport(handler))
+    assert provider.analyse([b"x"]) == "{}"
+    assert provider.name == FALLBACK_MODEL
