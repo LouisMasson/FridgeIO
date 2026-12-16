@@ -1,0 +1,60 @@
+# Deployed by Dokploy on the VPS. Secrets come from the Dokploy environment, never from Git.
+name: fridgeio
+
+x-app: &app
+  build: .
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  volumes: ["fridge-data:/data"]
+  logging: &logging
+    driver: json-file
+    options: { max-size: "5m", max-file: "2" }
+
+services:
+  go2rtc:
+    image: alexxit/go2rtc:1.10.0
+    restart: unless-stopped
+    environment:
+      CAMERA_RTSP_URL: ${CAMERA_RTSP_URL:?missing}
+    configs:
+      - source: go2rtc
+        target: /config/go2rtc.yaml
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    logging: *logging
+
+  capture:
+    <<: *app
+    depends_on: [go2rtc]
+    environment:
+      STREAM_URL: rtsp://go2rtc:8554/frigo
+      MOTION_THRESHOLD: ${MOTION_THRESHOLD:-}
+      RETENTION_DAYS: ${RETENTION_DAYS:-}
+    mem_limit: 1g
+    cpus: 2
+
+  web:
+    <<: *app
+    command: ["uvicorn", "fridge_vision.web:app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      WEB_PASSWORD: ${WEB_PASSWORD:?missing}
+    ports: ["100.81.164.47:8100:8000"]  # tailnet address only
+    mem_limit: 256m
+
+configs:
+  go2rtc:
+    # $$ keeps the variable for go2rtc itself: the password is not written in this file.
+    # API and WebRTC are off; RTSP is only reachable on this stack's private network.
+    content: |
+      api: { listen: "" }
+      webrtc: { listen: "" }
+      srtp: { listen: "" }
+      log: { level: fatal }
+      streams:
+        frigo: $${CAMERA_RTSP_URL}
+
+volumes:
+  fridge-data:

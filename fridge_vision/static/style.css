@@ -1,0 +1,12 @@
+:root { color-scheme: light dark; font-family: system-ui, sans-serif; line-height: 1.5; }
+body { max-width: 1000px; margin: 0 auto; padding: 1rem; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 1rem; }
+h1 { font-size: 1.4rem; margin: 0; }
+h2 { font-size: 1.1rem; margin-top: 2rem; }
+canvas { width: 100%; background: #8882; border-radius: 8px; touch-action: none; cursor: crosshair; }
+button { font: inherit; padding: .5rem .9rem; border-radius: 8px; border: 1px solid #8888; cursor: pointer; }
+button[aria-pressed="true"] { background: #1769aa; color: #fff; }
+article { border-top: 1px solid #8885; padding: 1rem 0; }
+h3 { font-size: 1rem; margin: 0 0 .5rem; }
+.frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; }
+.frames img { width: 100%; display: block; border-radius: 6px; }
