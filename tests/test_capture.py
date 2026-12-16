@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import cv2
@@ -319,3 +320,14 @@ def test_process_hides_url_and_stops_on_sigterm(tmp_path, refusing_rtsp_server):
     assert "stream unavailable" in output or "stopped" in output
     for private in (SECRET, "private-path", "rtsp://", "127.0.0.1"):
         assert private not in output
+
+
+def test_purge_keeps_the_newest_sessions_under_the_size_limit(tmp_path):
+    names = ["20260101-120000-000", "20260101-130000-000", "20260101-140000-000"]
+    for name in names:
+        folder = tmp_path / "sessions" / name
+        folder.mkdir(parents=True)
+        (folder / "frame-00.jpg").write_bytes(b"x" * 100)
+    now = datetime(2026, 1, 1, 15, tzinfo=timezone.utc).timestamp()
+    assert purge(tmp_path, 14, now, max_bytes=250) == 1
+    assert sorted(p.name for p in (tmp_path / "sessions").iterdir()) == names[1:]

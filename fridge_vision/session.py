@@ -142,12 +142,14 @@ def save_session(data_dir: Path, session: Session) -> Path:
     return final
 
 
-def purge(data_dir: Path, retention_days: float, now: float) -> int:
-    """Delete expired sessions, and leftovers of interrupted writes. Return the count.
+def purge(data_dir: Path, retention_days: float, now: float, max_bytes: float = float("inf")) -> int:
+    """Delete expired sessions, leftovers of interrupted writes, then the oldest sessions
+    while they use more than `max_bytes`. Return the count.
 
     Only real directories named like a session are touched; links are never followed.
     """
     removed = 0
+    kept = []
     for root in (data_dir / "sessions", data_dir / ".tmp"):
         if root.is_symlink() or not root.is_dir():
             continue
@@ -161,4 +163,14 @@ def purge(data_dir: Path, retention_days: float, now: float) -> int:
             if now - date.replace(tzinfo=timezone.utc).timestamp() > retention_days * 86400:
                 shutil.rmtree(path)
                 removed += 1
+            else:
+                size = sum(f.lstat().st_size for f in path.iterdir())
+                kept.append((path.name, size, path))
+    total = sum(size for _, size, _ in kept)
+    for _, size, path in sorted(kept):
+        if total <= max_bytes:
+            break
+        shutil.rmtree(path)
+        total -= size
+        removed += 1
     return removed

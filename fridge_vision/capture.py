@@ -31,7 +31,7 @@ OPEN_TIMEOUT_MS = 8000  # both stay under the 10 s Docker leaves before killing
 READ_TIMEOUT_MS = 5000
 MAX_RETRY_SECONDS = 30.0
 STATUS_SECONDS = 2.0
-PURGE_SECONDS = 3600.0
+PURGE_SECONDS = 600.0
 JPEG_QUALITY = 92
 ANALYSIS_SIZE = 320  # longest side of the zone when looking for motion
 PIXEL_DELTA = 20  # grey levels (0..255) for a pixel to count as changed
@@ -169,7 +169,7 @@ class Capture:
         if now >= self.next_purge:
             self.next_purge = now + PURGE_SECONDS
             removed = self.attempt("purge sessions", purge, self.s.data_dir,
-                                   self.s.retention_days, now)
+                                   self.s.retention_days, now, self.s.max_storage_mb * 1e6)
             if removed:
                 log.info("purged %d old sessions", removed)
 
