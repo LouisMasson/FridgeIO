@@ -10,3 +10,5 @@ article { border-top: 1px solid #8885; padding: 1rem 0; }
 h3 { font-size: 1rem; margin: 0 0 .5rem; }
 .frames { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: .5rem; }
 .frames img { width: 100%; display: block; border-radius: 6px; }
+form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; }
+input, select { font: inherit; padding: .4rem; max-width: 100%; }

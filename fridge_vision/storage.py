@@ -4,7 +4,8 @@ data/roi.json                      {"x","y","w","h"} as fractions of the image (
 data/latest.jpg                    recent full frame, used to draw the zone
 data/status.json                   {"connected": bool, "updated_at": epoch, "motion": float}
 data/sessions/<id>/session.json    {"id","started_at","ended_at","peak_motion","frames":[{"file","ts","sharpness"}]}
-data/sessions/<id>/label.json      {"readable": bool}
+data/sessions/<id>/label.json      {"readable": bool, "product": str, "brand": str, "direction": "in"|"out"} (all optional)
+data/sessions/<id>/vision.json     {"model","at","attempts","raw","items":[...],"notes"} or {"error"}
 """
 import json
 import os

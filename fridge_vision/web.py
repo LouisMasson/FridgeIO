@@ -3,12 +3,14 @@ import os
 import secrets
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
+from .eval import GOALS, evaluate, rate
 from .storage import SESSION_ID, Roi, load_roi, read_json, save_roi, write_json
 
 STATIC = Path(__file__).parent / "static"
@@ -16,7 +18,10 @@ STALE_AFTER = 15  # seconds without a status update
 
 
 class Label(BaseModel):
-    readable: bool
+    readable: bool | None = None
+    product: str | None = Field(None, max_length=80)
+    brand: str | None = Field(None, max_length=80)
+    direction: Literal["in", "out"] | None = None
 
 
 def create_app(data_dir: Path, password: str) -> FastAPI:
@@ -66,8 +71,14 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
             session = read_json(path / "session.json") if SESSION_ID.match(path.name) else None
             if session:
                 label = read_json(path / "label.json") or {}
-                sessions.append({**session, "readable": label.get("readable")})
+                vision = read_json(path / "vision.json") or {}
+                sessions.append({
+                    **session, "readable": label.get("readable"), "label": label,
+                    "vision": {k: vision.get(k) for k in ("items", "notes", "error")} if vision else None,
+                })
+        rows = evaluate(data_dir)
         return {
+            "scores": {f: [*rate(rows, f), goal] for f, goal in GOALS.items()},
             "connected": bool(status.get("connected")) and fresh,
             "motion": status.get("motion", 0),
             "roi": {"x": roi.x, "y": roi.y, "w": roi.w, "h": roi.h},
@@ -102,11 +113,22 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
 
     @app.put("/api/sessions/{session_id}/label")
     def set_label(session_id: str, label: Label):
-        write_json(session_dir(session_id) / "label.json", {"readable": label.readable})
+        path = session_dir(session_id) / "label.json"
+        write_json(path, {**(read_json(path) or {}), **label.model_dump(exclude_unset=True)})
         return {"ok": True}
 
     return app
 
 
 def app() -> FastAPI:
-    return create_app(Path(os.environ.get("DATA_DIR", "data")), os.environ.get("WEB_PASSWORD", ""))
+    password = os.environ.get("WEB_PASSWORD", "")
+    if len(password) < 12:
+        # Fail closed, but say why: nothing is served until the password is set.
+        locked = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+        @locked.get("/{path:path}")
+        def explain(path: str):
+            return PlainTextResponse("WEB_PASSWORD manquant dans Dokploy (12 caractères minimum).", 503)
+
+        return locked
+    return create_app(Path(os.environ.get("DATA_DIR", "data")), password)

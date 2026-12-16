@@ -83,7 +83,41 @@ function card(s) {
     };
     ask.append(b, " ");
   }
-  el.append(title, frames, ask);
+  const found = document.createElement("p");
+  const sens = { in: "entre", out: "sort", unknown: "sens inconnu" };
+  if (!s.vision) found.textContent = "Pas encore analysé par Gemini.";
+  else if (s.vision.error) found.textContent = `Analyse en échec : ${s.vision.error}`;
+  else found.textContent = "Gemini : " + (s.vision.items.map((i) =>
+    `${[i.product, i.brand, i.variant].filter(Boolean).join(" ")} ×${i.quantity}, ${sens[i.direction]} (${Math.round(i.confidence * 100)} %)`,
+  ).join(" ; ") || "aucun produit");
+
+  const form = document.createElement("form");
+  const field = (label, name) => {
+    const l = document.createElement("label"), input = document.createElement("input");
+    input.name = name; input.maxLength = 80; input.value = s.label[name] || "";
+    l.append(label + " ", input);
+    return l;
+  };
+  const l = document.createElement("label"), select = document.createElement("select");
+  select.name = "direction";
+  for (const [value, text] of [["", "—"], ["in", "Entre"], ["out", "Sort"]]) select.append(new Option(text, value));
+  select.value = s.label.direction || "";
+  l.append("Sens ", select);
+  const ok = document.createElement("button");
+  ok.textContent = "Enregistrer";
+  form.append(field("Produit réel", "product"), field("Marque", "brand"), l, ok);
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const d = new FormData(form);
+    try {
+      await put(`/api/sessions/${s.id}/label`, {
+        product: d.get("product").trim(), brand: d.get("brand").trim(), direction: d.get("direction") || null,
+      });
+      document.activeElement.blur();
+      await refresh();
+    } catch { $("status").textContent = "Échec de l’enregistrement de la réponse."; }
+  };
+  el.append(title, frames, ask, found, form);
   return el;
 }
 
@@ -98,8 +132,12 @@ async function refresh() {
     $("summary").textContent = s.total
       ? `${s.total} ouverture(s) · ${s.readable} lisible(s) sur ${s.labelled} notée(s). Objectif : 15 sur 20.`
       : "Aucune ouverture enregistrée.";
+    const names = { product: "produits", brand: "marques", direction: "sens" };
+    $("scores").textContent = Object.entries(s.scores).filter(([, v]) => v[1]).map(([k, [good, total, goal]]) =>
+      `${names[k]} ${Math.round((100 * good) / total)} % sur ${total} (objectif ${goal} %)`).join(" · ");
     const key = JSON.stringify(s.sessions);
-    if (key !== shown) { shown = key; $("sessions").replaceChildren(...s.sessions.map(card)); }
+    const typing = document.activeElement?.closest?.("form"); // never wipe a form being filled
+    if (key !== shown && !typing) { shown = key; $("sessions").replaceChildren(...s.sessions.map(card)); }
   } catch { $("status").textContent = "Service injoignable"; }
 }
 

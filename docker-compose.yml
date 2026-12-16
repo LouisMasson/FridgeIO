@@ -18,7 +18,7 @@ services:
     image: alexxit/go2rtc:1.10.0
     restart: unless-stopped
     environment:
-      CAMERA_RTSP_URL: ${CAMERA_RTSP_URL:?missing}
+      CAMERA_RTSP_URL: ${CAMERA_RTSP_URL:-}
     configs:
       - source: go2rtc
         target: /config/go2rtc.yaml
@@ -41,8 +41,17 @@ services:
     <<: *app
     command: ["uvicorn", "fridge_vision.web:app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     environment:
-      WEB_PASSWORD: ${WEB_PASSWORD:?missing}
+      WEB_PASSWORD: ${WEB_PASSWORD:-}  # without it the page only answers 503
     ports: ["100.81.164.47:8100:8000"]  # tailnet address only
+    mem_limit: 256m
+
+  vision:
+    <<: *app
+    command: ["python", "-m", "fridge_vision.vision"]
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}  # without it no image is sent
+      GEMINI_MODEL: ${GEMINI_MODEL:-}
+      MAX_ANALYSES_PER_DAY: ${MAX_ANALYSES_PER_DAY:-}
     mem_limit: 256m
 
 configs:

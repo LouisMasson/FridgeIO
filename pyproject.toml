@@ -2,10 +2,10 @@
 name = "fridge-vision"
 version = "0.1.0"
 requires-python = ">=3.12,<3.13"
-dependencies = ["fastapi", "uvicorn", "opencv-python-headless", "numpy"]
+dependencies = ["fastapi", "uvicorn", "opencv-python-headless", "numpy", "httpx"]
 
 [dependency-groups]
-dev = ["pytest", "httpx"]
+dev = ["pytest"]
 
 [tool.uv]
 package = false

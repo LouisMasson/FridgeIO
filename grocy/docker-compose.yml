@@ -1,0 +1,20 @@
+# Grocy: stock and web interface. Separate stack, so that it survives changes to the capture.
+services:
+  grocy:
+    image: linuxserver/grocy:4.7.1
+    restart: unless-stopped
+    environment:
+      PUID: "10001"
+      PGID: "10001"
+      TZ: Europe/Paris
+      GROCY_CULTURE: fr
+      GROCY_CURRENCY: EUR
+    volumes: ["grocy-config:/config"]
+    ports: ["100.81.164.47:8101:80"]  # tailnet address only
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+volumes:
+  grocy-config:
