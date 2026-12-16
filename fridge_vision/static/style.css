@@ -12,3 +12,7 @@ h3 { font-size: 1rem; margin: 0 0 .5rem; }
 .frames img { width: 100%; display: block; border-radius: 6px; }
 form { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: end; }
 input, select { font: inherit; padding: .4rem; max-width: 100%; }
+.verdicts { display: flex; flex-wrap: wrap; gap: 0 1.5rem; }
+.verdicts p { margin: .25rem 0; }
+details { margin-top: .5rem; }
+summary { cursor: pointer; padding: .4rem 0; }

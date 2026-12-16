@@ -141,3 +141,39 @@ def test_overloaded_model_falls_back():
     provider = GeminiProvider("test-key", "gemini-main", transport=httpx.MockTransport(handler))
     assert provider.analyse([b"x"]) == "{}"
     assert provider.name == FALLBACK_MODELS[-1]
+
+
+def test_verdicts_win_over_the_word_comparison(tmp_path):
+    path = session(tmp_path)
+    analyse_session(path, Fake(answer(ITEM)), 1010)
+    client = TestClient(web.create_app(tmp_path, "test-password-only"))
+    client.auth = ("louis", "test-password-only")
+    url = f"/api/sessions/{path.name}/label"
+
+    def scores():
+        return {k: v[:2] for k, v in client.get("/api/state").json()["scores"].items()}
+
+    client.put(url, json={"product": "dessert lacté"})
+    assert scores()["product"] == [0, 1]
+    client.put(url, json={"verdict_at": 1010, "product_ok": True})
+    client.put(url, json={"verdict_at": 1010, "brand_ok": False})
+    assert scores() == {"product": [1, 1], "brand": [0, 1], "direction": [0, 0]}
+    # A new answer makes the old verdicts void, and they do not come back with the next one
+    analyse_session(path, Fake(answer(ITEM)), 2020)
+    assert scores() == {"product": [0, 1], "brand": [0, 0], "direction": [0, 0]}
+    client.put(url, json={"verdict_at": 2020, "direction_ok": True})
+    assert scores() == {"product": [0, 1], "brand": [0, 0], "direction": [1, 1]}
+
+
+def test_useless_scan_is_not_scored_but_a_missed_product_is(tmp_path):
+    path = session(tmp_path)
+    analyse_session(path, Fake(answer()), 1010)
+    client = TestClient(web.create_app(tmp_path, "test-password-only"))
+    client.auth = ("louis", "test-password-only")
+    url = f"/api/sessions/{path.name}/label"
+    client.put(url, json={"verdict_at": 1010, "nothing_passed": True, "product_ok": None})
+    state = client.get("/api/state").json()
+    assert state["useless"] == 1 and state["scores"]["product"][:2] == [0, 0]
+    client.put(url, json={"verdict_at": 1010, "nothing_passed": False, "product_ok": False})
+    state = client.get("/api/state").json()
+    assert state["useless"] == 0 and state["scores"]["product"][:2] == [0, 1]
