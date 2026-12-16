@@ -22,7 +22,7 @@ log = logging.getLogger("fridge_vision.vision")
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DIRECTIONS = ("in", "out", "unknown")
 MAX_ATTEMPTS = 3
-FALLBACK_MODEL = "gemini-2.5-flash"  # used when the main model is overloaded or slow
+FALLBACK_MODEL = "gemini-3.8-flash"  # used when the main model is overloaded or slow
 RECENT_SECONDS = 3600  # older sessions are only sent on purpose, with eval --rerun
 
 PROMPT = """Ces images, dans l'ordre chronologique, viennent d'une caméra fixée au-dessus de la porte \
@@ -122,7 +122,7 @@ class GeminiProvider:
 
 def provider_from_env(env=os.environ) -> VisionProvider | None:
     key = env.get("GEMINI_API_KEY", "").strip()
-    return GeminiProvider(key, env.get("GEMINI_MODEL") or "gemini-3.8-flash") if key else None
+    return GeminiProvider(key, env.get("GEMINI_MODEL") or "gemini-2.5-flash") if key else None
 
 
 def analyse_session(path: Path, provider: VisionProvider, now: float) -> dict:
