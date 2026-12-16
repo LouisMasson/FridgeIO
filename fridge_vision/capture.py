@@ -1,0 +1,202 @@
+"""Capture loop: read the stream, detect motion in the zone, save sessions.
+
+Run with `python -m fridge_vision.capture`. The stream URL may hold credentials: never log
+it, nor the text of an exception that may contain it.
+"""
+import logging
+import math
+import os
+import signal
+import threading
+import time
+import traceback
+
+# Must be set before cv2 is imported. FFmpeg can print the URL on stderr, so keep it quiet (-8).
+os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
+os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
+os.environ["OPENCV_FFMPEG_CAPTURE_OPTIONS"] = "rtsp_transport;tcp"
+for _name in ("OPENCV_FFMPEG_DEBUG", "OPENCV_VIDEOIO_DEBUG", "OPENCV_VIDEOCAPTURE_DEBUG"):
+    os.environ.pop(_name, None)
+
+import cv2  # noqa: E402
+import numpy as np  # noqa: E402
+
+from .config import Settings  # noqa: E402
+from .session import Frame, Recorder, purge, save_session  # noqa: E402
+from .storage import Roi, load_roi, write_bytes, write_json  # noqa: E402
+
+log = logging.getLogger("fridge_vision.capture")
+
+OPEN_TIMEOUT_MS = 8000  # both stay under the 10 s Docker leaves before killing
+READ_TIMEOUT_MS = 5000
+MAX_RETRY_SECONDS = 30.0
+STATUS_SECONDS = 2.0
+PURGE_SECONDS = 600.0
+JPEG_QUALITY = 92
+ANALYSIS_SIZE = 320  # longest side of the zone when looking for motion
+PIXEL_DELTA = 20  # grey levels (0..255) for a pixel to count as changed
+BACKGROUND_SECONDS = 8.0  # time constant: a new light level is absorbed in 10 to 20 s
+
+
+def crop_gray(image: np.ndarray, roi: Roi) -> np.ndarray:
+    height, width = image.shape[:2]
+    x, y = int(roi.x * width), int(roi.y * height)
+    w, h = max(1, round(roi.w * width)), max(1, round(roi.h * height))
+    return cv2.cvtColor(image[y:y + h, x:x + w], cv2.COLOR_BGR2GRAY)
+
+
+def sharpness(gray: np.ndarray) -> float:
+    """Variance of the Laplacian: the higher, the sharper."""
+    _, deviation = cv2.meanStdDev(cv2.Laplacian(gray, cv2.CV_16S))
+    return float(deviation[0, 0] ** 2)
+
+
+class MotionDetector:
+    """Share of pixels that differ from a slowly adapting background."""
+
+    def __init__(self):
+        self.background = None
+        self.ts = 0.0
+
+    def score(self, gray: np.ndarray, ts: float) -> float:
+        scale = ANALYSIS_SIZE / max(gray.shape)
+        if scale < 1:
+            size = [max(1, round(side * scale)) for side in gray.shape[::-1]]
+            gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        small = cv2.GaussianBlur(gray, (5, 5), 0).astype(np.float32)
+        if self.background is None or self.background.shape != small.shape:
+            self.background, self.ts = small, ts
+            return 0.0
+        changed = float(np.mean(np.abs(small - self.background) > PIXEL_DELTA))
+        # Always adapt, even during motion: a lasting light change must fade out.
+        alpha = 1 - math.exp(-max(0.0, ts - self.ts) / BACKGROUND_SECONDS)
+        cv2.accumulateWeighted(small, self.background, alpha)
+        self.ts = ts
+        return changed
+
+
+class Capture:
+    def __init__(self, settings: Settings, clock=time.time):
+        self.s = settings
+        self.clock = clock
+        self.stop = threading.Event()
+        self.next_purge = 0.0
+
+    def run(self) -> None:
+        retry = 1.0
+        while not self.stop.is_set():
+            received = False
+            try:
+                received = self.stream()
+            except Exception as error:  # keep the service alive, hide the message
+                where = traceback.extract_tb(error.__traceback__)[-1]
+                log.error("capture failed: %s at %s:%s", type(error).__name__,
+                          os.path.basename(where.filename), where.lineno)
+            if received:
+                retry = 1.0
+            self.housekeeping(connected=False)
+            if self.stop.is_set():
+                break
+            log.warning("stream unavailable, retrying in %.0f s", retry)
+            deadline = time.monotonic() + retry
+            while (left := deadline - time.monotonic()) > 0:
+                if self.stop.wait(min(left, STATUS_SECONDS)):
+                    break
+                self.housekeeping(connected=False)
+            retry = min(retry * 2, MAX_RETRY_SECONDS)
+        log.info("stopped")
+
+    def stream(self) -> bool:
+        """Read one connection until it ends. Return True if it delivered frames."""
+        capture = cv2.VideoCapture(self.s.stream_url, cv2.CAP_FFMPEG, [
+            cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, OPEN_TIMEOUT_MS,
+            cv2.CAP_PROP_READ_TIMEOUT_MSEC, READ_TIMEOUT_MS,
+        ])
+        recorder = Recorder(self.s)
+        try:
+            return self._read(capture, recorder)
+        finally:
+            capture.release()
+            self.save(recorder.finish())
+
+    def _read(self, capture, recorder: Recorder) -> bool:
+        detector, roi = MotionDetector(), load_roi(self.s.data_dir)
+        interval = 1 / self.s.process_fps
+        last = due = next_status = peak = 0.0
+        received = False
+        # Grab every frame so that no delay builds up, but convert only those analysed.
+        while not self.stop.is_set() and capture.grab():
+            now = self.clock()
+            if now < last:
+                log.warning("clock moved backwards, restarting the stream")
+                break
+            last = now
+            if now < due:
+                continue
+            due = max(due + interval, now)
+            ok, image = capture.retrieve()
+            if not ok:
+                continue
+            ok, jpeg = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+            if not ok:
+                continue
+            if not received:
+                received = True
+                log.info("stream connected, %dx%d", image.shape[1], image.shape[0])
+
+            gray = crop_gray(image, roi)
+            motion = detector.score(gray, now)
+            frame = Frame(now, jpeg.tobytes(), sharpness(gray))
+            self.save(recorder.add(frame, motion))
+
+            peak = max(peak, motion)
+            if now >= next_status:
+                next_status = now + STATUS_SECONDS
+                self.attempt("write latest.jpg", write_bytes,
+                             self.s.data_dir / "latest.jpg", frame.jpeg)
+                self.housekeeping(connected=True, motion=peak)
+                peak = 0.0
+                new_roi = load_roi(self.s.data_dir)
+                if new_roi != roi:
+                    log.info("detection zone changed")
+                    detector, roi = MotionDetector(), new_roi
+        return received
+
+    def housekeeping(self, connected: bool, motion: float = 0.0) -> None:
+        now = self.clock()
+        self.attempt("write status.json", write_json, self.s.data_dir / "status.json",
+                     {"connected": connected, "updated_at": now, "motion": round(motion, 4)})
+        if now >= self.next_purge:
+            self.next_purge = now + PURGE_SECONDS
+            removed = self.attempt("purge sessions", purge, self.s.data_dir,
+                                   self.s.retention_days, now, self.s.max_storage_mb * 1e6)
+            if removed:
+                log.info("purged %d old sessions", removed)
+
+    def save(self, session) -> None:
+        if session is None:
+            return
+        path = self.attempt("save session", save_session, self.s.data_dir, session)
+        if path:
+            log.info("session %s saved, %d frames, peak motion %.2f",
+                     path.name, len(session.frames), session.peak_motion)
+
+    def attempt(self, what: str, action, *args):
+        """A full disk or a permission error must not stop the capture."""
+        try:
+            return action(*args)
+        except OSError as error:
+            log.error("could not %s: %s (errno %s)", what, type(error).__name__, error.errno)
+            return None
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    service = Capture(Settings.from_env())
+    for number in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(number, lambda *_: service.stop.set())
+    service.run()
+
+
+if __name__ == "__main__":
+    main()

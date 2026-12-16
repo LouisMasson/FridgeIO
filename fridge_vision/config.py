@@ -16,6 +16,7 @@ class Settings:
     max_session_seconds: float = 60.0
     top_frames: int = 8
     retention_days: int = 14
+    max_storage_mb: int = 2000       # oldest sessions are dropped above this size
 
     @classmethod
     def from_env(cls, env=os.environ) -> "Settings":
