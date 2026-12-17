@@ -21,8 +21,9 @@ log = logging.getLogger("fridge_vision.vision")
 
 URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 DIRECTIONS = ("in", "out", "unknown")
-MAX_ATTEMPTS = 3
-FALLBACK_MODEL = "gemini-3.8-flash"  # used when the main model is overloaded or slow
+MAX_ATTEMPTS = 5
+# Tried in order when the main model is overloaded, slow or out of quota (each has its own quota).
+FALLBACK_MODELS = ("gemini-3.1-flash-lite", "gemini-3.8-flash")
 RECENT_SECONDS = 3600  # older sessions are only sent on purpose, with eval --rerun
 
 PROMPT = """Ces images, dans l'ordre chronologique, viennent d'une caméra fixée au-dessus de la porte \
@@ -87,7 +88,7 @@ def parse(text: str) -> dict:
 class GeminiProvider:
     def __init__(self, key: str, model: str, transport: httpx.BaseTransport | None = None):
         self.name = model  # the model that gave the last answer
-        self.models = list(dict.fromkeys([model, FALLBACK_MODEL]))
+        self.models = list(dict.fromkeys([model, *FALLBACK_MODELS]))
         self.client = httpx.Client(timeout=30, transport=transport, headers={"x-goog-api-key": key})
 
     def analyse(self, images: list[bytes]) -> str:
@@ -122,7 +123,7 @@ class GeminiProvider:
 
 def provider_from_env(env=os.environ) -> VisionProvider | None:
     key = env.get("GEMINI_API_KEY", "").strip()
-    return GeminiProvider(key, env.get("GEMINI_MODEL") or "gemini-2.5-flash") if key else None
+    return GeminiProvider(key, env.get("GEMINI_MODEL") or "gemini-3.5-flash-lite") if key else None
 
 
 def analyse_session(path: Path, provider: VisionProvider, now: float) -> dict:

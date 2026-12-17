@@ -91,6 +91,37 @@ function card(s) {
     `${[i.product, i.brand, i.variant].filter(Boolean).join(" ")} ×${i.quantity}, ${sens[i.direction]} (${Math.round(i.confidence * 100)} %)`,
   ).join(" ; ") || "aucun produit");
 
+  const verdicts = document.createElement("div");
+  verdicts.className = "verdicts";
+  const question = (text, name, answers) => {
+    const p = document.createElement("p");
+    p.append(text + " ");
+    for (const [label, value] of answers) {
+      const b = document.createElement("button"), on = s.label.verdict_at === s.vision.at && s.label[name] === value;
+      b.textContent = label;
+      b.setAttribute("aria-pressed", on);
+      b.onclick = async () => {
+        const body = { verdict_at: s.vision.at, [name]: on ? null : value }; // a second click clears the answer
+        if (name === "nothing_passed") body.product_ok = !on && !value ? false : null; // a product was missed
+        try { await put(`/api/sessions/${s.id}/label`, body); await refresh(); }
+        catch { $("status").textContent = "Échec de l’enregistrement de la réponse."; }
+      };
+      p.append(b, " ");
+    }
+    verdicts.append(p);
+  };
+  const rightOrWrong = [["Juste", true], ["Faux", false]];
+  if (s.vision?.items?.length) {
+    question("Produit", "product_ok", rightOrWrong);
+    question("Marque", "brand_ok", rightOrWrong);
+    question("Sens", "direction_ok", rightOrWrong);
+  } else if (s.vision?.items) {
+    question("Un produit est passé ?", "nothing_passed", [["Oui, raté", false], ["Non, rien", true]]);
+  }
+
+  const details = document.createElement("details"), summary = document.createElement("summary");
+  summary.textContent = "Écrire le vrai produit (facultatif)";
+  details.open = Boolean(s.label.product);
   const form = document.createElement("form");
   const field = (label, name) => {
     const l = document.createElement("label"), input = document.createElement("input");
@@ -117,7 +148,8 @@ function card(s) {
       await refresh();
     } catch { $("status").textContent = "Échec de l’enregistrement de la réponse."; }
   };
-  el.append(title, frames, ask, found, form);
+  details.append(summary, form);
+  el.append(title, frames, ask, found, verdicts, details);
   return el;
 }
 
@@ -130,13 +162,13 @@ async function refresh() {
       ? `Caméra connectée · mouvement ${(s.motion * 100).toFixed(1)} %` : "Caméra non connectée";
     if (!zone) { zone = s.roi; draw(); }
     $("summary").textContent = s.total
-      ? `${s.total} ouverture(s) · ${s.readable} lisible(s) sur ${s.labelled} notée(s). Objectif : 15 sur 20.`
+      ? `${s.total} ouverture(s) · ${s.readable} lisible(s) sur ${s.labelled} notée(s). Objectif : 15 sur 20. ${s.useless} scan(s) pour rien.`
       : "Aucune ouverture enregistrée.";
     const names = { product: "produits", brand: "marques", direction: "sens" };
     $("scores").textContent = Object.entries(s.scores).filter(([, v]) => v[1]).map(([k, [good, total, goal]]) =>
       `${names[k]} ${Math.round((100 * good) / total)} % sur ${total} (objectif ${goal} %)`).join(" · ");
     const key = JSON.stringify(s.sessions);
-    const typing = document.activeElement?.closest?.("form"); // never wipe a form being filled
+    const typing = document.activeElement?.closest?.("details"); // never wipe a form being filled
     if (key !== shown && !typing) { shown = key; $("sessions").replaceChildren(...s.sessions.map(card)); }
   } catch { $("status").textContent = "Service injoignable"; }
 }
