@@ -64,7 +64,7 @@ configs:
       srtp: { listen: "" }
       log: { level: fatal }
       streams:
-        frigo: $${CAMERA_RTSP_URL}
+        frigo: '$${CAMERA_RTSP_URL}'
 
 volumes:
   fridge-data:

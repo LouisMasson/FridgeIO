@@ -6,7 +6,7 @@ Ce service suit les entrées et sorties de produits du frigo. Une caméra RTSP e
 ## Environnement
 - **VPS (Dokploy)** : il héberge tout dès le POC (décision de Louis, 2026-12-16) : go2rtc, `fridge-vision`, puis Grocy. Accès par Tailscale uniquement, aucun port public.
 - **Mac Mini** : développement et tests `pytest` seulement, aucun service.
-- **Caméra** : Sonoff sur le LAN (192.168.1.26), lue une seule fois par go2rtc. Le VPS la joint par Tailscale, via Home Assistant (accord de Louis requis avant de l'activer).
+- **Caméra** : Sonoff sur le LAN (192.168.1.26), lue une seule fois par go2rtc. Le VPS la joint par Tailscale, via Home Assistant (activé le 2026-12-16, route limitée à 192.168.1.26/32).
 - **Home Assistant** : pas utilisé en prod, seulement pour visionner le flux pendant les tests.
 - **Hermès** : gelé. N'y touche jamais sans autorisation explicite.
 
