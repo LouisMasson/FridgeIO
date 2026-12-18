@@ -1,6 +1,6 @@
-"""Score the model with what Louis noted on the page. One product per session.
+"""Score the model with what the reviewer noted on the page. One product per session.
 
-His verdict on an answer (buttons) wins over the word-by-word comparison with the typed product.
+The reviewer's verdict on an answer (buttons) wins over the word-by-word comparison with the typed product.
 
 python -m fridge_vision.eval [--rerun]   (--rerun sends the noted sessions to the model again)
 """
