@@ -2,6 +2,8 @@
 
 data/roi.json                      {"x","y","w","h"} as fractions of the image (0..1)
 data/latest.jpg                    recent full frame, used to draw the zone
+data/capture.json                  {"paused": bool}
+data/stock.json                    decisions and movements made from the page, see stock.py
 data/status.json                   {"connected": bool, "updated_at": epoch, "motion": float}
 data/sessions/<id>/session.json    {"id","started_at","ended_at","peak_motion","frames":[{"file","ts","sharpness"}]}
 data/sessions/<id>/label.json      {"readable": bool, "product": str, "brand": str, "direction": "in"|"out"} (all optional)
@@ -13,6 +15,8 @@ import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+GROUPS = ("Produits laitiers", "Viandes et poissons", "Fruits et légumes", "Sauces et conserves", "Boissons", "Autres")
+OTHER_GROUP = GROUPS[-1]
 SESSION_ID = re.compile(r"^\d{8}-\d{6}-\d{3}$")  # UTC, YYYYMMDD-HHMMSS-mmm
 
 
@@ -46,6 +50,10 @@ def read_json(path: Path, default=None):
         return json.loads(path.read_text())
     except (OSError, ValueError):
         return default
+
+
+def is_paused(data_dir: Path) -> bool:
+    return (read_json(data_dir / "capture.json") or {}).get("paused") is True
 
 
 def load_roi(data_dir: Path) -> Roi:

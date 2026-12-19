@@ -95,9 +95,11 @@ Sinon, changer de caméra (Reolink E1 Zoom) ou passer au plan B.
 
 ### Phase 3 — Inventaire
 - [x] Grocy sur le VPS, sur le même réseau Docker que `fridge-vision`
-- [ ] Faire correspondre le libellé Gemini à un produit Grocy (recherche floue, sinon création)
-- [ ] Entrée → `add`, sortie → `consume`
-- [ ] File d'attente locale si Grocy est injoignable
+- [x] Page du frigo : validation, contenu par groupe, historique annulable
+- [x] Faire correspondre le libellé Gemini à un produit Grocy (comparaison simple, sinon création)
+- [x] Entrée → `add`, sortie → `consume`, après validation humaine
+- [x] Les passages attendent sur la page si Grocy est injoignable
+- [ ] Premier inventaire avec le vrai Grocy
 - [ ] Règle « à vérifier » après X jours sans mouvement
 
 ### Phase 4 — Boucle Telegram

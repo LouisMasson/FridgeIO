@@ -17,7 +17,7 @@ from fridge_vision import capture
 from fridge_vision.capture import Capture, MotionDetector, RestingReference, crop_gray, sharpness
 from fridge_vision.config import Settings
 from fridge_vision.session import Frame, Recorder, Session, purge, save_session, select, session_id, thin
-from fridge_vision.storage import SESSION_ID, Roi, read_json, save_roi
+from fridge_vision.storage import SESSION_ID, Roi, read_json, save_roi, write_json
 
 T0 = 1_700_000_000.0  # 2023-11-14 22:13:20 UTC
 FPS = 8
@@ -451,3 +451,49 @@ def test_purge_keeps_the_newest_sessions_under_the_size_limit(tmp_path):
     now = datetime(2026, 1, 1, 15, tzinfo=timezone.utc).timestamp()
     assert purge(tmp_path, 14, now, max_bytes=250) == 1
     assert sorted(p.name for p in (tmp_path / "sessions").iterdir()) == names[1:]
+
+
+def test_pause_stops_reading_and_drops_the_images(tmp_path, monkeypatch):
+    service = capture.Capture(Settings(data_dir=tmp_path))
+    (tmp_path / "latest.jpg").write_bytes(b"jpeg")
+    write_json(tmp_path / "capture.json", {"paused": True})
+    read = []
+
+    def wait(seconds):
+        assert not (tmp_path / "latest.jpg").exists() and not read
+        write_json(tmp_path / "capture.json", {"paused": False})
+
+    def stream():
+        read.append(True)
+        service.stop.set()
+        return True
+
+    monkeypatch.setattr(service.stop, "wait", wait)
+    monkeypatch.setattr(service, "stream", stream)
+    service.run()
+    assert read == [True]
+
+
+def test_pause_during_an_opening_keeps_nothing(tmp_path, monkeypatch):
+    class Camera:
+        frames = 0
+
+        def grab(self):
+            self.frames += 1
+            if self.frames == 40:
+                write_json(tmp_path / "capture.json", {"paused": True})
+            return self.frames < 400
+
+        def retrieve(self):
+            moving = self.frames > 24  # something enters the zone and stays
+            return True, np.full((90, 160, 3), 255 if moving else 0, np.uint8)
+
+        def release(self):
+            pass
+
+    camera = Camera()
+    monkeypatch.setattr(capture.cv2, "VideoCapture", lambda *_: camera)
+    service = capture.Capture(Settings(data_dir=tmp_path), clock=lambda: 1000 + camera.frames / 8)
+    assert service.stream()
+    assert camera.frames < 60
+    assert not (tmp_path / "sessions").exists()

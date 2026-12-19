@@ -7,6 +7,7 @@ Une caméra dans une cuisine filme aussi les personnes qui y passent. Le projet 
 - La caméra filme en continu, mais seules les **ouvertures** sont enregistrées : 16 images au plus chacune.
 - Les images sont **effacées après 14 jours**, ou plus tôt si elles dépassent environ 2 Go. Elles ne sont pas sauvegardées.
 - Une image récente (`latest.jpg`) sert au tracé de la zone. Elle est remplacée en continu.
+- **En pause**, le flux est fermé en deux secondes environ : aucune image n'est lue ni gardée, et `latest.jpg` est effacée. L'ouverture en cours est jetée. Les ouvertures déjà enregistrées restent.
 - L'adresse de la caméra, qui contient son mot de passe, n'est jamais écrite dans les journaux.
 
 ## Ce qui est envoyé à Google
@@ -20,12 +21,14 @@ Une caméra dans une cuisine filme aussi les personnes qui y passent. Le projet 
 - **Aucun port n'est ouvert sur Internet.** La page et Grocy ne répondent que sur l'adresse du VPN.
 - La page exige un mot de passe d'au moins 12 caractères. Sans lui, elle reste fermée.
 - La page interdit l'affichage dans un cadre et le code injecté, et ne sert que les images listées pour chaque ouverture.
+- Les changements demandés depuis un autre site sont refusés.
 - `go2rtc` ne publie aucun port, et son API comme son interface web sont désactivées.
 - La route VPN vers la maison ne vise que l'adresse de la caméra.
 
 ## Secrets
 
 - Les secrets sont fournis par l'environnement de déploiement, jamais par Git. Seul `.env.example`, sans valeurs réelles, est versionné.
+- La clé de Grocy n'est donnée qu'au service `web`. Elle n'est ni journalisée, ni renvoyée au navigateur, pas plus que les messages d'erreur de Grocy.
 - La réponse de Gemini est traitée comme une donnée : elle est validée et ne peut pas déclencher d'action. La consigne demande d'ignorer tout texte visible qui ressemblerait à une instruction.
 
 ## Bonnes pratiques pour les photos publiées

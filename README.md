@@ -2,11 +2,11 @@
 
 **Savoir ce qu'il y a dans le frigo sans rien scanner.** Une caméra au-dessus de la porte filme les produits qui entrent et sortent, Gemini reconnaît le produit et sa marque, et le stock est tenu dans [Grocy](https://grocy.info).
 
-> **Statut : preuve de concept.** La capture et la reconnaissance fonctionnent et ont été mesurées sur un banc d'essai, hors cuisine. Les essais devant un vrai frigo et l'écriture dans le stock restent à faire. Voir [les résultats](docs/resultats.md).
+> **Statut : preuve de concept.** La capture et la reconnaissance fonctionnent et ont été mesurées sur un banc d'essai, hors cuisine. Le lien avec Grocy est codé et testé avec un Grocy simulé ; les essais devant un vrai frigo sont en cours. Voir [les résultats](docs/resultats.md).
 
 ```
 Caméra RTSP ──► go2rtc ──► capture ─────────► 16 images ──► Gemini ──────────────► page de vérification
-(maison)        (relais)   (mouvement dans      par          (produit, marque,       └─► Grocy (à venir)
+(maison)        (relais)   (mouvement dans      par          (produit, marque,       └─► Grocy, après validation
                             une zone tracée)    ouverture     variante, sens)
 ```
 
@@ -16,6 +16,8 @@ Caméra RTSP ──► go2rtc ──► capture ─────────► 1
 - Sélection de 16 images nettes au plus, surtout pendant le mouvement, avec la scène avant et après.
 - Reconnaissance du produit, de la marque, de la variante et du sens par Gemini, avec deux modèles de secours.
 - Page web protégée par mot de passe : tracé de la zone, photos, réponses de Gemini, boutons « Juste / Faux » et scores.
+- Page du frigo, pensée pour le téléphone : passages à valider, contenu par groupe avec marques et quantités, historique annulable.
+- Stock tenu dans Grocy : rien n'y est écrit sans une validation humaine.
 - Aucune image envoyée à Google tant qu'aucune clé n'est fournie, et effacement automatique des images.
 
 ## Documentation
@@ -47,7 +49,7 @@ uv sync
 uv run pytest -q
 ```
 
-Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `web.py` et `static/` (page), `eval.py` (scores).
+Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `stock.py` (Grocy), `web.py` et `static/` (pages), `eval.py` (scores).
 
 ## Licence
 
