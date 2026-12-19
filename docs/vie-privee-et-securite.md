@@ -30,7 +30,7 @@ Une caméra dans une cuisine filme aussi les personnes qui y passent. Le projet 
 - Les secrets sont fournis par l'environnement de déploiement, jamais par Git. Seul `.env.example`, sans valeurs réelles, est versionné.
 - La clé de Grocy n'est donnée qu'au service `web`. Elle n'est ni journalisée, ni renvoyée au navigateur, pas plus que les messages d'erreur de Grocy.
 - La clé d'OpenCode n'est donnée qu'au service `web`. Seuls le nom du produit, la marque lue et le groupe sont envoyés, jamais une image.
-- La réponse de Gemini est traitée comme une donnée : elle est validée, et la seule action qu'elle peut déclencher est le retrait annulable d'un produit déjà en stock. La consigne demande d'ignorer tout texte visible qui ressemblerait à une instruction.
+- La réponse de Gemini est traitée comme une donnée : elle est validée, et les seules actions qu'elle peut déclencher sont l'ajout d'un produit de marque connue et le retrait d'un produit en stock, tous deux annulables. La consigne demande d'ignorer tout texte visible qui ressemblerait à une instruction.
 
 ## Bonnes pratiques pour les photos publiées
 
