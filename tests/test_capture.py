@@ -134,6 +134,73 @@ def test_a_passage_in_front_of_the_fridge_is_discarded():
     assert recorder.discarded == 1
 
 
+# Sharpness / similarity measured in the kitchen on 2026-12-19 while the fridge was filled, with
+# someone standing there all along: (seconds, sharpness, similarity). At rest: about 90 and 0.99.
+KITCHEN = [
+    (0, 99, .991), (4, 584, .862), (5.1, 1127, .858), (8.3, 946, .858), (13, 959, .811), (17.5, 113, .943),
+    (20.5, 130, .965), (24.2, 1078, .861), (27.1, 868, .848), (31.7, 110, .968), (34, 123, .972),
+    (38, 843, .837), (41.7, 1067, .843), (47.3, 117, .972), (50.9, 126, .953), (53.8, 1087, .859),
+    (58.7, 591, .877), (66.4, 93, .956), (69, 124, .928), (72.5, 649, .883), (76.7, 750, .833),
+    (80.3, 43, .876), (81.6, 121, .931), (85.5, 131, .969), (92.5, 1013, .890), (97.3, 1024, .852),
+    (99.7, 84, .927), (105.1, 104, .944), (109, 97, .938), (111.4, 374, .838), (119.7, 1775, .845),
+]
+
+
+def test_someone_staying_in_front_of_the_door_does_not_merge_passages():
+    """The exact inventory that gave 30 s chunks: seven openings must give seven sessions."""
+    s = Settings()
+    recorder, sessions = Recorder(s), []
+    for i in range(125 * FPS):
+        _, sharp, similar = [k for k in KITCHEN if k[0] <= i / FPS][-1]
+        rest = 0.0 if sharp > s.open_sharpness_ratio * 90 else similar
+        session = recorder.add(Frame(T0 + i / FPS, b"", float(sharp), 0.5), 0.5, rest)
+        if session:
+            sessions.append(session)
+    sessions.append(recorder.finish())
+    assert len(sessions) == 7 and all(sessions)
+    assert all(len([f for f in x.frames if f.sharpness > 300]) >= 3 for x in sessions)
+
+
+def test_someone_at_the_closed_door_does_not_start_a_session():
+    recorder = Recorder(Settings())
+    assert feed(recorder, T0, 20, 0.6, rest=0.94)[0] == [] and not recorder.recording
+
+
+def test_a_label_shown_before_opening_is_kept():
+    recorder = Recorder(Settings())
+    _, t = feed(recorder, T0, 10, 0.0, rest=1.0)
+    _, opening = feed(recorder, t, 3, 0.4, rest=0.94, sharp=lambda i: 50.0)
+    _, t = feed(recorder, opening, 5, 0.8, rest=0.0)
+    [session], _ = feed(recorder, t, 3, 0.0, rest=1.0)
+    assert sum(opening - 3 <= f.ts < opening for f in session.frames) >= 3
+
+
+def test_visible_shelves_mean_an_open_door():
+    reference = RestingReference(30.0)
+    door = np.full((200, 200), 120, np.uint8)
+    cv2.line(door, (0, 0), (199, 199), 100, 2)
+    person = door.copy()
+    person[:, 120:] = 90
+    shelves = np.where(np.indices((200, 200)).sum(0) // 3 % 2, 110, 130).astype(np.uint8)
+    reference.similarity(door, T0, False)
+    assert reference.similarity(person, T0 + 1, True) > Settings().rest_threshold
+    assert reference.similarity(shelves, T0 + 2, True) == 0.0  # although its grey level is close
+
+
+def test_the_closed_door_is_remembered_after_a_short_cut(tmp_path):
+    now = [T0]
+    service = Capture(Settings(data_dir=tmp_path), clock=lambda: now[0])
+    first = service.resting(Roi())
+    first.similarity(np.zeros((9, 9), np.uint8), T0, False)
+    now[0] += 60
+    assert service.resting(Roi()) is first and first.calm_since is None
+    assert service.resting(Roi(0, 0, 0.5, 1)) is not first  # another zone
+    second = service.reference
+    second.similarity(np.zeros((9, 9), np.uint8), now[0], False)
+    now[0] += 3600
+    assert service.resting(Roi(0, 0, 0.5, 1)) is not second  # the light may have changed
+
+
 def test_max_duration_is_a_safety_net():
     recorder = Recorder(Settings())
     sessions, _ = feed(recorder, T0, 35, 0.8, rest=0.0)

@@ -35,7 +35,8 @@ Copier `.env.example` en `.env`, ou saisir les valeurs dans l'outil de déploiem
 | `MAX_SESSION_SECONDS` | non | Durée maximale d'une ouverture (filet de sécurité), 30 s par défaut |
 | `MAX_FRAMES` | non | Images gardées au plus par ouverture, 16 par défaut |
 | `ACTION_FPS` | non | Images candidates par seconde pendant une ouverture, 2 par défaut |
-| `REST_THRESHOLD` | non | Ressemblance à l'image de repos au-dessus de laquelle la porte est « fermée », 0.97 par défaut |
+| `REST_THRESHOLD` | non | Ressemblance à l'image de repos au-dessus de laquelle la porte est « fermée », 0.88 par défaut |
+| `OPEN_SHARPNESS_RATIO` | non | Combien de fois l'image doit être plus détaillée que porte fermée pour que la porte soit « ouverte », 3 par défaut |
 | `REST_CONFIRM_SECONDS` | non | Durée de « porte fermée » pour clore une ouverture, 1.5 s par défaut |
 | `REFERENCE_CALM_SECONDS` | non | Calme avant rafraîchissement de l'image de repos, 30 s par défaut |
 | `RETENTION_DAYS`, `MAX_STORAGE_MB` | non | Conservation des images, 14 jours et 2000 Mo par défaut |

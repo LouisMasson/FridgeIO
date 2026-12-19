@@ -16,7 +16,8 @@ class Settings:
     max_session_seconds: float = 30.0  # safety net when the door never looks closed again
     max_frames: int = 16              # images kept per opening, at most
     action_fps: float = 2.0           # candidate images per second during an opening
-    rest_threshold: float = 0.97      # similarity to the resting zone above which the door is closed
+    rest_threshold: float = 0.88      # similarity to the resting zone above which the door is closed
+    open_sharpness_ratio: float = 3.0  # this many times sharper than at rest: the shelves are visible
     rest_confirm_seconds: float = 1.5  # how long "door closed" must hold to end an opening
     reference_calm_seconds: float = 30.0  # stillness before the resting snapshot is refreshed
     retention_days: int = 14
