@@ -1,24 +1,25 @@
 <!doctype html>
 <html lang="fr">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FridgeIO</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <link rel="stylesheet" href="/static/style.css">
-<header><h1>FridgeIO</h1><p id="status" role="status">Chargement…</p></header>
-<main>
-  <section>
-    <h2>Zone de la porte</h2>
-    <p>Trace un rectangle autour de l’ouverture du frigo, puis enregistre.</p>
-    <canvas id="zone" aria-label="Image de la caméra et zone surveillée"></canvas>
-    <p><button id="refresh">Actualiser l’image</button> <button id="save" disabled>Enregistrer la zone</button> <span id="saved" role="status"></span></p>
-  </section>
-  <section>
-    <h2>Ouvertures</h2>
-    <p id="summary"></p>
-    <p id="scores"></p>
-    <p>« Juste » veut dire : le bon produit, sans produit en trop. Ne réponds pas pour la marque s’il n’y en a pas, ni pour le sens s’il n’a pas de sens ici.</p>
-    <div id="sessions"></div>
-  </section>
-</main>
 <script src="/static/app.js" defer></script>
+</head>
+<body>
+<div id="app">
+<header><div><h1 id="title">À valider</h1><p id="lead"></p></div><button class="round" id="gear" aria-label="Réglages"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></svg></button></header>
+<main id="main"></main>
+<nav id="nav" aria-label="Écrans"></nav>
+</div>
+<div id="toast" role="status" hidden><span id="msg"></span><button id="undo">Annuler</button></div>
+<dialog id="dlg" aria-labelledby="dt"><h2 id="dt"></h2><form id="form">
+<label>Produit<input id="f-name" required maxlength="80" list="known" autocomplete="off"></label><datalist id="known"></datalist>
+<label>Marque (facultatif)<input id="f-brand" maxlength="80" autocomplete="off"></label>
+<label>Quantité<input id="f-n" type="number" min="1" max="50" inputmode="numeric" required></label>
+<label>Groupe<select id="f-g"></select></label>
+<div class="acts"><button class="go" id="f-ok">Enregistrer</button><button type="button" id="f-no" class="wide">Fermer</button></div></form></dialog>
+<dialog id="sheet" aria-labelledby="sn"><div class="row"><svg id="si" viewBox="0 0 100 100" aria-hidden="true"></svg><div><h2 id="sn"></h2><p class="sub" id="sb"></p></div></div><div class="big"><span>Quantité</span><div class="qty"><button class="round" data-a="sheetstep" data-v="-1" aria-label="Retirer un">−</button><output id="sc"></output><button class="round" data-a="sheetstep" data-v="1" aria-label="Ajouter un">+</button></div></div><div class="acts"><button data-a="sheetedit">Modifier la fiche</button><button class="go" id="sx">Terminé</button></div></dialog>
+</body>
 </html>

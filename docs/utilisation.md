@@ -1,9 +1,20 @@
 # Utilisation
 
+La page d'accueil montre le frigo. Le tracé de la zone et les essais sont dans **Réglages**, puis **Ouvrir les essais** (`/essais`).
+
+## Au quotidien
+
+- **À valider** : chaque passage vu par la caméra, avec sa photo. Vérifier le sens et la quantité, puis **Valider**. **Corriger** change le nom, la marque, la quantité ou le groupe. **Ignorer** l'écarte sans toucher au stock.
+- **Mon frigo** : le contenu par groupe, avec marques et quantités. Toucher un produit pour changer sa quantité ou sa fiche. **Ajouter** sert au premier inventaire et aux oublis.
+- **Historique** : chaque mouvement fait ici peut être annulé. Un passage annulé revient dans la file. Les changements faits directement dans Grocy n'y figurent pas.
+- **Réglages** : mettre la caméra en pause. Rien n'est alors lu ni gardé, même après un redémarrage.
+
+Un produit déjà connu garde son groupe : le changer depuis sa fiche.
+
 ## 1. Cadrer la caméra et tracer la zone
 
 1. Fixer la caméra au-dessus de la porte du frigo, l'objectif vers le bas.
-2. Ouvrir la page, avec n'importe quel identifiant et le mot de passe `WEB_PASSWORD`.
+2. Ouvrir la page `/essais`, avec n'importe quel identifiant et le mot de passe `WEB_PASSWORD`.
 3. Cliquer sur **Actualiser l'image**, puis tracer un rectangle autour de l'ouverture et l'enregistrer.
 
 Une zone serrée limite les déclenchements inutiles. Éviter d'y inclure une fenêtre, un écran ou un passage.
@@ -43,4 +54,4 @@ python -m fridge_vision.eval --rerun   # renvoie les ouvertures notées à Gemin
 
 ## Arrêter
 
-Pour ne plus rien filmer ni envoyer, arrêter la pile `fridge-vision` ou débrancher la caméra. Les ouvertures, les notes et la zone restent dans le volume de données.
+Pour ne plus rien filmer ni envoyer, mettre la caméra en pause dans les réglages, arrêter la pile `fridge-vision` ou débrancher la caméra. Les ouvertures, les notes et la zone restent dans le volume de données.

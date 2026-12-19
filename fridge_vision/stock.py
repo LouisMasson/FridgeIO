@@ -1,0 +1,390 @@
+"""Link with Grocy: what is in the fridge, what waits for a decision, and the movements made from here.
+
+Grocy owns the products and the stock. data/stock.json only remembers the decisions and the movements
+made from this page. Nothing reaches Grocy without someone pressing a button.
+"""
+import os
+import threading
+import time
+import unicodedata
+from pathlib import Path
+
+import httpx
+
+from .storage import GROUPS, OTHER_GROUP, SESSION_ID, read_json, write_json
+
+LOST_AFTER = 15  # seconds before an unanswered movement, absent from the Grocy log, is given up
+NEVER = "2999-12-31"  # Grocy's own "does not expire"; without a date it would use today
+HISTORY = 50
+KEPT_MOVES = 1000
+
+
+class StockError(Exception):
+    """Shown to the user as is: never holds the key nor Grocy's own error text."""
+
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status, self.message = status, message
+
+
+class Refused(StockError):
+    """Grocy did not apply the request."""
+
+
+class Lost(StockError):
+    """No usable answer: the request may or may not have been applied."""
+
+
+def norm(text: str) -> str:
+    """Comparison form: no case, no accents, no extra spaces."""
+    text = unicodedata.normalize("NFKD", text)
+    return " ".join("".join(c for c in text if not unicodedata.combining(c)).casefold().split())
+
+
+def grocy_name(name: str, brand: str) -> str:
+    """Product names are unique in Grocy, so the brand is part of them."""
+    return f"{name} ({brand})" if brand else name
+
+
+class Grocy:
+    def __init__(self, url: str, key: str, transport: httpx.BaseTransport | None = None):
+        self.client = httpx.Client(base_url=url.rstrip("/") + "/api/", timeout=5, transport=transport,
+                                   headers={"GROCY-API-KEY": key})
+        self.has_brand_field = False
+
+    def call(self, method: str, path: str, body: dict | None = None, params=None):
+        try:
+            response = self.client.request(method, path, json=body, params=params)
+        except (httpx.ConnectError, httpx.ConnectTimeout):
+            raise Refused(503, "Grocy est injoignable.") from None
+        except httpx.HTTPError:
+            raise Lost(503, "Grocy ne répond pas.") from None
+        if response.status_code >= 500:
+            raise Lost(503, "Grocy est en erreur.")
+        if response.status_code in (401, 403):
+            raise Refused(502, "Grocy refuse la clé ou il lui manque des droits.")
+        if not response.is_success:
+            raise Refused(502, "Grocy a refusé l’opération.")
+        if not response.content:
+            return None
+        try:
+            return response.json()
+        except ValueError:
+            raise Lost(503, "Réponse de Grocy illisible.") from None
+
+    def rows(self, entity: str, *filters: str, **params) -> list[dict]:
+        return self.call("GET", f"objects/{entity}", params=[("query[]", f) for f in filters] + list(params.items()))
+
+    def products(self) -> list[dict]:
+        groups = {int(g["id"]): g["name"] for g in self.rows("product_groups")}
+        amounts = {int(s["product_id"]): float(s["amount"]) for s in self.call("GET", "stock")}
+        found = []
+        for row in self.rows("products"):
+            if not int(row.get("active", 1)):
+                continue
+            brand = (row.get("userfields") or {}).get("brand") or ""
+            amount = amounts.get(int(row["id"]), 0.0)
+            found.append({
+                "id": int(row["id"]), "full_name": row["name"], "brand": brand,
+                "name": row["name"].removesuffix(f" ({brand})") if brand else row["name"],
+                "group": groups.get(int(row.get("product_group_id") or 0), OTHER_GROUP),
+                "amount": int(amount) if amount.is_integer() else round(amount, 2),
+            })
+        return found
+
+    def group_id(self, name: str) -> int:
+        for _ in range(2):
+            for group in self.rows("product_groups"):
+                if norm(group["name"]) == norm(name):
+                    return int(group["id"])
+            self.call("POST", "objects/product_groups", {"name": name})
+        raise Lost(503, "Grocy n’a pas créé le groupe.")
+
+    def default_id(self, entity: str, *names: str) -> int:
+        rows = self.rows(entity)
+        if not rows:
+            raise Refused(502, "Grocy n’a ni emplacement ni unité : crée-les d’abord dans Grocy.")
+        return int(next((r for r in rows if norm(r["name"]) in names), rows[0])["id"])
+
+    def set_brand(self, product_id: int, brand: str) -> None:
+        if not self.has_brand_field:
+            if not any(f["name"] == "brand" for f in self.rows("userfields", "entity=products")):
+                self.call("POST", "objects/userfields", {
+                    "entity": "products", "name": "brand", "caption": "Marque",
+                    "type": "text-single-line", "show_as_column_in_tables": 1})
+            self.has_brand_field = True
+        self.call("PUT", f"userfields/products/{product_id}", {"brand": brand})
+
+    def create(self, name: str, brand: str, group: str) -> None:
+        unit = self.default_id("quantity_units", "piece")
+        self.call("POST", "objects/products", {
+            "name": grocy_name(name, brand), "product_group_id": self.group_id(group),
+            "location_id": self.default_id("locations", "fridge", "frigo", "refrigerateur"),
+            "qu_id_purchase": unit, "qu_id_stock": unit, "default_best_before_days": -1})
+
+    def last_log_id(self) -> int:
+        rows = self.rows("stock_log", order="id:desc", limit=1)
+        return int(rows[0]["id"]) if rows else 0
+
+    def move(self, product_id: int, delta: int) -> None:
+        if delta > 0:
+            body = {"amount": delta, "best_before_date": NEVER, "transaction_type": "purchase"}
+            self.call("POST", f"stock/products/{product_id}/add", body)
+        else:
+            self.call("POST", f"stock/products/{product_id}/consume", {"amount": -delta, "transaction_type": "consume"})
+
+    def landed(self, product_id: int, after: int, delta: int) -> bool:
+        """Did Grocy log this movement? One movement can span several rows of one transaction."""
+        totals: dict[str, float] = {}
+        for row in self.rows("stock_log", f"product_id={product_id}", f"id>{after}"):
+            if not int(row.get("undone") or 0):
+                totals[row["transaction_id"]] = totals.get(row["transaction_id"], 0) + float(row["amount"])
+        return any(abs(total - delta) < 0.001 for total in totals.values())
+
+
+def find(products: list[dict], name: str, brand: str) -> dict | None:
+    for p in products:
+        if (norm(p["name"]), norm(p["brand"])) == (norm(name), norm(brand)):
+            return p
+    full = norm(grocy_name(name, brand))  # also finds a product whose brand could not be saved
+    return next((p for p in products if norm(p["full_name"]) == full), None)
+
+
+class Stock:
+    def __init__(self, data_dir: Path, grocy: Grocy | None, clock=time.time):
+        self.data_dir, self.grocy, self.clock = data_dir, grocy, clock
+        self.path = data_dir / "stock.json"
+        self.lock = threading.Lock()  # the page runs in one process: one change at a time
+        if grocy and not self.path.is_file():
+            # Openings recorded before the link was made are trials: they never enter the queue.
+            self._save({"since": clock(), "next_id": 1, "moves": [], "decisions": {}, "items": {}, "pending": None})
+
+    @classmethod
+    def from_env(cls, data_dir: Path, env=os.environ) -> "Stock":
+        url, key = env.get("GROCY_URL", "").strip(), env.get("GROCY_API_KEY", "").strip()
+        return cls(data_dir, Grocy(url, key) if url and key else None)
+
+    # --- reading ---
+
+    def inventory(self) -> dict:
+        result = {"configured": self.grocy is not None, "reachable": False, "updated_at": self.clock(),
+                  "groups": list(GROUPS), "products": [], "queue": [], "history": []}
+        if not self.grocy:
+            return result
+        try:
+            with self.lock:
+                self._settle(self._load())
+            products = self.grocy.products()
+            result["reachable"] = True
+        except StockError:
+            products = []
+        ledger = self._load()
+        by_id = {p["id"]: p for p in products}
+        result["groups"] += sorted({p["group"] for p in products} - set(GROUPS))
+        result["products"] = [{k: p[k] for k in ("id", "name", "brand", "group", "amount")} for p in products]
+        result["queue"] = self._queue(ledger, products)
+        for move in ledger["moves"][:HISTORY]:
+            known = by_id.get(move["product_id"], move)  # a product renamed since keeps one name everywhere
+            result["history"].append({"name": known["name"], "brand": known["brand"],
+                                      **{k: move[k] for k in ("id", "at", "delta", "source", "undone")}})
+        return result
+
+    def _queue(self, ledger: dict, products: list[dict]) -> list[dict]:
+        root, queue = self.data_dir / "sessions", []
+        for path in sorted(root.iterdir()) if root.is_dir() else []:
+            session = read_json(path / "session.json") if SESSION_ID.match(path.name) else None
+            if not session or session["started_at"] <= ledger["since"]:
+                continue
+            files = [f["file"] for f in session.get("frames", [])]
+            for index, item in enumerate(self._items(ledger, path.name)):
+                if f"{path.name}/{index}" in ledger["decisions"]:
+                    continue
+                known = find(products, item["product"], item["brand"])
+                frame = min(item["evidence_frame"], len(files) - 1)
+                queue.append({
+                    **{k: item[k] for k in ("product", "brand", "variant", "quantity", "direction", "confidence")},
+                    "session_id": path.name, "item": index, "at": session["started_at"],
+                    "image": f"/sessions/{path.name}/{files[frame]}" if files else None,
+                    "group": known["group"] if known else item.get("group", OTHER_GROUP),
+                    "stock": known["amount"] if known else None,
+                })
+        return queue
+
+    def _items(self, ledger: dict, session_id: str) -> list[dict]:
+        """Items are frozen at the first decision: a new analysis must not bring them back."""
+        if session_id in ledger["items"]:
+            return ledger["items"][session_id]
+        return (read_json(self.data_dir / "sessions" / session_id / "vision.json") or {}).get("items") or []
+
+    # --- decisions on the queue ---
+
+    def accept(self, session_id: str, item: int, name: str, brand: str, group: str, quantity: int,
+               direction: str) -> int:
+        with self.lock:
+            ledger, key = self._open(session_id, item)
+            decision = ledger["decisions"].get(key)
+            if decision == "ignored":
+                raise StockError(409, "Ce passage a été ignoré.")
+            if decision is not None:
+                return decision  # pressed twice: counted once
+            products = self.grocy.products()
+            product = find(products, name, brand)
+            if direction == "out" and not product:
+                raise StockError(409, "Ce produit n’est pas dans le stock.")
+            product = self._ensure(product, name, brand, group)
+            return self._move(ledger, product, quantity if direction == "in" else -quantity, "camera", passage=key)
+
+    def ignore(self, session_id: str, item: int) -> None:
+        with self.lock:
+            ledger, key = self._open(session_id, item)
+            if ledger["decisions"].get(key, "ignored") != "ignored":
+                raise StockError(409, "Ce passage est déjà validé.")
+            self._decide(ledger, key, "ignored")
+            self._save(ledger)
+
+    def restore(self, session_id: str, item: int) -> None:
+        with self.lock:
+            ledger, key = self._open(session_id, item)
+            if ledger["decisions"].get(key) == "ignored":
+                del ledger["decisions"][key]
+                self._save(ledger)
+
+    # --- by hand ---
+
+    def add(self, name: str, brand: str, group: str, amount: int) -> int:
+        with self.lock:
+            ledger = self._ready()
+            product = self._ensure(find(self.grocy.products(), name, brand), name, brand, group)
+            return self._move(ledger, product, amount, "manual")
+
+    def edit(self, product_id: int, name: str, brand: str, group: str) -> None:
+        with self.lock:
+            self._ready()
+            products = self.grocy.products()
+            product = self._product(products, product_id)
+            if find([p for p in products if p["id"] != product_id], name, brand):
+                raise StockError(409, "Un autre produit porte déjà ce nom et cette marque.")
+            body = {"name": grocy_name(name, brand), "product_group_id": self.grocy.group_id(group)}
+            self.grocy.call("PUT", f"objects/products/{product_id}", body)
+            if brand != product["brand"]:
+                self.grocy.set_brand(product_id, brand)
+
+    def move(self, product_id: int, delta: int) -> int:
+        with self.lock:
+            ledger = self._ready()
+            return self._move(ledger, self._product(self.grocy.products(), product_id), delta, "manual")
+
+    def undo(self, move_id: int) -> None:
+        """Make the opposite movement. Grocy's own undo deletes the whole stock entry, and Grocy merges
+        identical entries: it could remove more than this movement."""
+        with self.lock:
+            ledger = self._ready()
+            move = next((m for m in ledger["moves"] if m["id"] == move_id), None)
+            if not move:
+                raise StockError(404, "Mouvement introuvable.")
+            if not move["undone"]:
+                product = self._product(self.grocy.products(), move["product_id"])
+                self._move(ledger, product, -move["delta"], "manual", undoes=move_id)
+
+    # --- internals, called with the lock held ---
+
+    def _load(self) -> dict:
+        ledger = read_json(self.path)
+        if not ledger:
+            raise StockError(500, "Le fichier de suivi du stock est illisible.")
+        return ledger
+
+    def _save(self, ledger: dict) -> None:
+        write_json(self.path, ledger)
+
+    def _ready(self) -> dict:
+        if not self.grocy:
+            raise StockError(503, "Grocy n’est pas relié.")
+        ledger = self._load()
+        self._settle(ledger)
+        return ledger
+
+    def _open(self, session_id: str, item: int) -> tuple[dict, str]:
+        ledger = self._ready()
+        if not SESSION_ID.match(session_id) or not 0 <= item < len(self._items(ledger, session_id)):
+            raise StockError(404, "Passage introuvable.")
+        return ledger, f"{session_id}/{item}"
+
+    def _decide(self, ledger: dict, key: str, decision) -> None:
+        session_id = key.split("/")[0]
+        ledger["items"].setdefault(session_id, self._items(ledger, session_id))
+        ledger["decisions"][key] = decision
+        kept = {s for s in ledger["items"] if (self.data_dir / "sessions" / s).is_dir()} | {session_id}
+        ledger["items"] = {s: v for s, v in ledger["items"].items() if s in kept}
+        ledger["decisions"] = {k: v for k, v in ledger["decisions"].items() if k.split("/")[0] in kept}
+
+    def _product(self, products: list[dict], product_id: int) -> dict:
+        product = next((p for p in products if p["id"] == product_id), None)
+        if not product:
+            raise StockError(404, "Ce produit n’existe plus dans Grocy.")
+        return product
+
+    def _ensure(self, product: dict | None, name: str, brand: str, group: str) -> dict:
+        if not product:
+            try:
+                self.grocy.create(name, brand, group)
+            except Lost:
+                pass  # created or not: the list below tells
+            product = find(self.grocy.products(), name, brand)
+            if not product:
+                raise StockError(503, "Grocy n’a pas créé le produit. Réessaie.")
+        if brand and not product["brand"]:
+            self.grocy.set_brand(product["id"], brand)
+            product = {**product, "name": name, "brand": brand}
+        return product
+
+    def _move(self, ledger: dict, product: dict, delta: int, source: str, passage=None, undoes=None) -> int:
+        if product["amount"] + delta < 0:
+            left = product["amount"]
+            raise StockError(409, f"Il n’en reste que {left} en stock." if left else "Ce produit n’est plus en stock.")
+        # Written before the call: if the answer is lost, _settle looks for it in the Grocy log.
+        move = {"id": ledger["next_id"], "at": self.clock(), "product_id": product["id"], "name": product["name"],
+                "brand": product["brand"], "delta": delta, "source": source, "passage": passage,
+                "undoes": undoes, "after": self.grocy.last_log_id()}
+        ledger["next_id"] += 1
+        ledger["pending"] = move
+        self._save(ledger)
+        try:
+            self.grocy.move(product["id"], delta)
+        except Refused:
+            ledger["pending"] = None
+            self._save(ledger)
+            raise
+        except Lost:
+            self._settle(ledger)
+        else:
+            self._commit(ledger)
+        return move["id"]
+
+    def _settle(self, ledger: dict) -> None:
+        """Find out what became of a movement whose answer was lost."""
+        move = ledger["pending"]
+        if not move:
+            return
+        if self.grocy.landed(move["product_id"], move["after"], move["delta"]):
+            self._commit(ledger)
+        elif self.clock() - move["at"] > LOST_AFTER:
+            ledger["pending"] = None
+            self._save(ledger)
+        else:
+            raise StockError(503, "Grocy tarde à répondre. Vérifie le stock dans quelques secondes.")
+
+    def _commit(self, ledger: dict) -> None:
+        move, ledger["pending"] = ledger["pending"], None
+        if move["undoes"] is None:
+            kept = ("id", "at", "product_id", "name", "brand", "delta", "source", "passage")
+            ledger["moves"].insert(0, {**{k: move[k] for k in kept}, "undone": False})
+            del ledger["moves"][KEPT_MOVES:]
+            if move["passage"]:
+                self._decide(ledger, move["passage"], move["id"])
+        else:
+            for original in ledger["moves"]:
+                if original["id"] == move["undoes"]:
+                    original["undone"] = True
+                    ledger["decisions"].pop(original["passage"], None)  # back in the queue
+        self._save(ledger)

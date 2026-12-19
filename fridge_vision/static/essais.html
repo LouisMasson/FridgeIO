@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Essais FridgeIO</title>
+<link rel="stylesheet" href="/static/essais.css">
+<header><h1>Essais</h1><a href="/">Retour au frigo</a><p id="status" role="status">Chargement…</p></header>
+<main>
+  <section>
+    <h2>Zone de la porte</h2>
+    <p>Trace un rectangle autour de l’ouverture du frigo, puis enregistre.</p>
+    <canvas id="zone" aria-label="Image de la caméra et zone surveillée"></canvas>
+    <p><button id="refresh">Actualiser l’image</button> <button id="save" disabled>Enregistrer la zone</button> <span id="saved" role="status"></span></p>
+  </section>
+  <section>
+    <h2>Ouvertures</h2>
+    <p id="summary"></p>
+    <p id="scores"></p>
+    <p>« Juste » veut dire : le bon produit, sans produit en trop. Ne réponds pas pour la marque s’il n’y en a pas, ni pour le sens s’il n’a pas de sens ici.</p>
+    <div id="sessions"></div>
+  </section>
+</main>
+<script src="/static/essais.js" defer></script>
+</html>

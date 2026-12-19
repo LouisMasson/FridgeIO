@@ -23,7 +23,7 @@ import numpy as np  # noqa: E402
 
 from .config import Settings  # noqa: E402
 from .session import Frame, Recorder, purge, save_session  # noqa: E402
-from .storage import Roi, load_roi, write_bytes, write_json  # noqa: E402
+from .storage import Roi, is_paused, load_roi, write_bytes, write_json  # noqa: E402
 
 log = logging.getLogger("fridge_vision.capture")
 
@@ -121,6 +121,9 @@ class Capture:
     def run(self) -> None:
         retry = 1.0
         while not self.stop.is_set():
+            if is_paused(self.s.data_dir):
+                self.pause()
+                continue
             received = False
             try:
                 received = self.stream()
@@ -133,6 +136,8 @@ class Capture:
             self.housekeeping(connected=False)
             if self.stop.is_set():
                 break
+            if is_paused(self.s.data_dir):
+                continue
             log.warning("stream unavailable, retrying in %.0f s", retry)
             deadline = time.monotonic() + retry
             while (left := deadline - time.monotonic()) > 0:
@@ -141,6 +146,16 @@ class Capture:
                 self.housekeeping(connected=False)
             retry = min(retry * 2, MAX_RETRY_SECONDS)
         log.info("stopped")
+
+    def pause(self) -> None:
+        """Nothing is read nor kept until the page resumes the capture."""
+        log.info("capture paused")
+        while is_paused(self.s.data_dir) and not self.stop.is_set():
+            self.attempt("remove latest.jpg", (self.s.data_dir / "latest.jpg").unlink, True)
+            self.housekeeping(connected=False)
+            self.stop.wait(STATUS_SECONDS)
+        if not self.stop.is_set():
+            log.info("capture resumed")
 
     def stream(self) -> bool:
         """Read one connection until it ends. Return True if it delivered frames."""
@@ -153,7 +168,8 @@ class Capture:
             return self._read(capture, recorder)
         finally:
             capture.release()
-            self.save(recorder.finish())
+            if not is_paused(self.s.data_dir):  # a pause also drops the opening in progress
+                self.save(recorder.finish())
 
     def _read(self, capture, recorder: Recorder) -> bool:
         detector, roi = MotionDetector(), load_roi(self.s.data_dir)
@@ -194,6 +210,8 @@ class Capture:
             peak = max(peak, motion)
             if now >= next_status:
                 next_status = now + STATUS_SECONDS
+                if is_paused(self.s.data_dir):
+                    break
                 self.attempt("write latest.jpg", write_bytes,
                              self.s.data_dir / "latest.jpg", frame.jpeg)
                 self.housekeeping(connected=True, motion=peak)

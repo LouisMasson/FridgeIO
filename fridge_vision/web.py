@@ -1,20 +1,62 @@
-"""Review page: draw the door zone, then say whether the brand is readable in each session."""
+"""Pages: the fridge (/), and the trials page (/essais) to draw the zone and rate each opening."""
 import os
 import secrets
 import time
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
-from pydantic import BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field
 
 from .eval import GOALS, VERDICTS, evaluate, rate
-from .storage import SESSION_ID, Roi, load_roi, read_json, save_roi, write_json
+from .storage import GROUPS, SESSION_ID, Roi, is_paused, load_roi, read_json, save_roi, write_json
+from .stock import Stock, StockError
 
 STATIC = Path(__file__).parent / "static"
+ASSETS = ("app.js", "style.css", "essais.js", "essais.css")
 STALE_AFTER = 15  # seconds without a status update
+
+
+def clean(text: str) -> str:
+    """One line of plain text. Grocy filters HTML, so "<" and ">" would not come back unchanged."""
+    return " ".join("".join(c if c.isprintable() and c not in "<>" else " " for c in text).split())
+
+
+def clean_name(text: str) -> str:
+    if not (text := clean(text)):
+        raise ValueError("empty name")
+    return text
+
+
+Name = Annotated[str, Field(max_length=80), AfterValidator(clean_name)]
+Brand = Annotated[str, Field(max_length=80), AfterValidator(clean)]
+Quantity = Annotated[int, Field(ge=1, le=50)]
+
+
+class Product(BaseModel):
+    name: Name
+    brand: Brand = ""
+    group: Name = GROUPS[-1]
+
+
+class NewProduct(Product):
+    amount: Quantity
+
+
+class Passage(Product):
+    quantity: Quantity
+    direction: Literal["in", "out"]
+
+
+class Move(BaseModel):
+    delta: int = Field(ge=-50, le=50)
+
+
+class CaptureState(BaseModel):
+    paused: bool
 
 
 class Label(BaseModel):
@@ -30,10 +72,20 @@ class Label(BaseModel):
     verdict_at: float | None = None
 
 
-def create_app(data_dir: Path, password: str) -> FastAPI:
+def same_site(request: Request) -> bool:
+    """Browsers resend the password on their own: refuse changes asked by another site."""
+    site = request.headers.get("sec-fetch-site")
+    if site:
+        return site in ("same-origin", "none")
+    origin = request.headers.get("origin")
+    return not origin or urlsplit(origin).netloc == request.headers.get("host")
+
+
+def create_app(data_dir: Path, password: str, stock: Stock | None = None) -> FastAPI:
     if len(password) < 12:
         raise RuntimeError("WEB_PASSWORD is required (12 characters minimum)")
     basic = HTTPBasic()
+    stock = stock or Stock(data_dir, None)
 
     def login(credentials: HTTPBasicCredentials = Depends(basic)):
         if not secrets.compare_digest(credentials.password.encode(), password.encode()):
@@ -43,7 +95,8 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
 
     @app.middleware("http")
     async def headers(request: Request, call_next):
-        # Browsers cannot send JSON cross-site without a preflight, which is never granted here.
+        if request.method not in ("GET", "HEAD") and not same_site(request):
+            return JSONResponse({"detail": "Requête refusée."}, 403)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'"
@@ -60,9 +113,13 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
     def index():
         return FileResponse(STATIC / "index.html")
 
+    @app.get("/essais")
+    def trials():
+        return FileResponse(STATIC / "essais.html")
+
     @app.get("/static/{name}")
     def static(name: str):
-        if name not in ("app.js", "style.css"):
+        if name not in ASSETS:
             raise HTTPException(404)
         return FileResponse(STATIC / name)
 
@@ -127,6 +184,53 @@ def create_app(data_dir: Path, password: str) -> FastAPI:
         write_json(path, {**previous, **changes})
         return {"ok": True}
 
+    @app.exception_handler(StockError)
+    def stock_error(request: Request, error: StockError):
+        return JSONResponse({"detail": error.message}, error.status)
+
+    @app.get("/api/inventory")
+    def inventory():
+        return {**stock.inventory(), "paused": is_paused(data_dir)}
+
+    @app.post("/api/queue/{session_id}/{item}/accept")
+    def accept(session_id: str, item: int, body: Passage):
+        return {"booking_id": stock.accept(session_id, item, **body.model_dump())}
+
+    @app.post("/api/queue/{session_id}/{item}/ignore")
+    def ignore(session_id: str, item: int):
+        stock.ignore(session_id, item)
+        return {"ok": True}
+
+    @app.post("/api/queue/{session_id}/{item}/restore")
+    def restore(session_id: str, item: int):
+        stock.restore(session_id, item)
+        return {"ok": True}
+
+    @app.post("/api/products")
+    def add_product(body: NewProduct):
+        return {"booking_id": stock.add(**body.model_dump())}
+
+    @app.put("/api/products/{product_id}")
+    def edit_product(product_id: int, body: Product):
+        stock.edit(product_id, **body.model_dump())
+        return {"ok": True}
+
+    @app.post("/api/products/{product_id}/move")
+    def move_product(product_id: int, body: Move):
+        if not body.delta:
+            raise HTTPException(422, "Quantité invalide")
+        return {"booking_id": stock.move(product_id, body.delta)}
+
+    @app.post("/api/history/{move_id}/undo")
+    def undo(move_id: int):
+        stock.undo(move_id)
+        return {"ok": True}
+
+    @app.put("/api/capture")
+    def set_capture(body: CaptureState):
+        write_json(data_dir / "capture.json", {"paused": body.paused})
+        return {"ok": True}
+
     return app
 
 
@@ -141,4 +245,5 @@ def app() -> FastAPI:
             return PlainTextResponse("WEB_PASSWORD manquant dans Dokploy (12 caractères minimum).", 503)
 
         return locked
-    return create_app(Path(os.environ.get("DATA_DIR", "data")), password)
+    data_dir = Path(os.environ.get("DATA_DIR", "data"))
+    return create_app(data_dir, password, Stock.from_env(data_dir))

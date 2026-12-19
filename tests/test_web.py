@@ -30,7 +30,7 @@ def test_password_is_mandatory(tmp_path, client):
     with pytest.raises(RuntimeError):
         create_app(tmp_path, "")
     anonymous = TestClient(client.app)
-    for url in ("/", "/static/app.js", "/latest.jpg", "/api/state", f"/sessions/{SID}/frame-00.jpg"):
+    for url in ("/", "/essais", "/static/app.js", "/api/inventory", "/latest.jpg", "/api/state", f"/sessions/{SID}/frame-00.jpg"):
         assert anonymous.get(url).status_code == 401
         assert anonymous.get(url, auth=("test", "wrong")).status_code == 401
 
@@ -62,7 +62,9 @@ def test_stale_status_means_disconnected(client):
 
 
 def test_page_has_no_inline_code(client):
-    page = client.get("/")
-    assert "'self'" in page.headers["content-security-policy"]
-    assert "style=" not in page.text and "<script>" not in page.text
+    for url in ("/", "/essais"):
+        page = client.get(url)
+        assert "'self'" in page.headers["content-security-policy"]
+        assert "style=" not in page.text and "<script>" not in page.text
+    assert "style=" not in client.get("/static/app.js").text
     assert json.loads(client.get("/api/state").text)["roi"]["w"] == 1.0

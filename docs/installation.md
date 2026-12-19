@@ -27,6 +27,8 @@ Copier `.env.example` en `.env`, ou saisir les valeurs dans l'outil de déploiem
 | `BIND_ADDRESS` | non | Adresse d'écoute de la page et de Grocy, `127.0.0.1` par défaut |
 | `GEMINI_API_KEY` | non | Active la reconnaissance. Vide : aucune image ne quitte le serveur. |
 | `GEMINI_MODEL` | non | Modèle principal, `gemini-3.5-flash-lite` par défaut |
+| `GROCY_URL` | non | Adresse de Grocy vue du serveur, par exemple `http://ADRESSE_TAILSCALE:8101` |
+| `GROCY_API_KEY` | non | Clé de Grocy. Sans l'adresse et la clé, la page ne touche à aucun stock. |
 | `MAX_ANALYSES_PER_DAY` | non | Plafond quotidien, 100 par défaut |
 | `MOTION_THRESHOLD` | non | Part de la zone qui doit bouger, 0.04 par défaut |
 | `MIN_PEAK_MOTION` | non | Pic de mouvement minimal pour garder une ouverture, 0.3 par défaut. En dessous, le déclenchement est ignoré. |
@@ -52,6 +54,15 @@ La page écoute sur le port 8100, lié par défaut à `127.0.0.1` (accès local 
 
 Grocy se déploie à part : `docker compose --env-file .env -f grocy/docker-compose.yml up -d` (sans `--env-file`, la valeur de `BIND_ADDRESS` n'est pas lue), puis changer immédiatement le mot de passe `admin` d'origine.
 
+## Relier Grocy
+
+1. Dans Grocy, vérifier qu'il existe un emplacement `Fridge` (ou `Frigo`) et une unité `Piece`. À défaut, les premiers de la liste sont utilisés.
+2. Créer si possible un utilisateur dédié, avec seulement les droits d'achat, de consommation et de modification des données de base.
+3. Avec cet utilisateur, créer une clé dans **Gérer les clés API**.
+4. Renseigner `GROCY_URL` et `GROCY_API_KEY`, puis redéployer. La clé n'est transmise qu'au service `web`.
+
+Pour couper le lien, vider `GROCY_API_KEY`, redéployer, puis supprimer la clé dans Grocy. Le stock reste dans Grocy.
+
 ## Mettre à jour et revenir en arrière
 
 Sans déploiement automatique, une mise à jour se fait en relançant `docker compose up -d --build` sur la version voulue. Pour revenir en arrière, redéployer un commit précédent : les données restent dans le volume `fridge-data`.
@@ -60,4 +71,4 @@ Pour couper l'accès à la caméra, retirer la route dans la console Tailscale.
 
 ## Sauvegarde
 
-Les images ne sont pas sauvegardées : elles sont temporaires par conception. La base Grocy, elle, doit l'être. Une copie SQLite cohérente (`sqlite3` `.backup`) envoyée chaque jour vers un stockage externe suffit.
+Les images ne sont pas sauvegardées : elles sont temporaires par conception. La base Grocy, elle, doit l'être. Une copie SQLite cohérente (`sqlite3` `.backup`) envoyée chaque jour vers un stockage externe suffit. L'historique de la page (`stock.json`) est dans le volume `fridge-data` : s'il est perdu, le stock reste juste dans Grocy, mais les anciens mouvements ne peuvent plus être annulés depuis la page.
