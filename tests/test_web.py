@@ -21,7 +21,7 @@ def client(tmp_path):
     (folder / "frame-00.jpg").write_bytes(b"jpeg")
     (tmp_path / "secret.txt").write_text("no")
     c = TestClient(create_app(tmp_path, PASSWORD))
-    c.auth = ("louis", PASSWORD)
+    c.auth = ("test", PASSWORD)
     c.data_dir = tmp_path
     return c
 
@@ -32,7 +32,7 @@ def test_password_is_mandatory(tmp_path, client):
     anonymous = TestClient(client.app)
     for url in ("/", "/static/app.js", "/latest.jpg", "/api/state", f"/sessions/{SID}/frame-00.jpg"):
         assert anonymous.get(url).status_code == 401
-        assert anonymous.get(url, auth=("louis", "wrong")).status_code == 401
+        assert anonymous.get(url, auth=("test", "wrong")).status_code == 401
 
 
 def test_label_is_counted(client):

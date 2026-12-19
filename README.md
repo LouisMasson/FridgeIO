@@ -1,37 +1,50 @@
 # FridgeIO
 
-Suit ce qui entre et sort du frigo : caméra, détection d'ouverture, reconnaissance Gemini, puis stock dans Grocy. Voir `ROADMAP.md` pour les phases.
+**Savoir ce qu'il y a dans le frigo sans rien scanner.** Une caméra au-dessus de la porte filme les produits qui entrent et sortent, Gemini reconnaît le produit et sa marque, et le stock est tenu dans [Grocy](https://grocy.info).
 
-## Adresses (Tailscale uniquement)
+> **Statut : preuve de concept.** La capture et la reconnaissance fonctionnent et ont été mesurées sur un banc d'essai, hors cuisine. Les essais devant un vrai frigo et l'écriture dans le stock restent à faire. Voir [les résultats](docs/resultats.md).
 
-| Service | Adresse |
+```
+Caméra RTSP ──► go2rtc ──► capture ──────────► 8 images ──► Gemini ──────────────► page de vérification
+(maison)        (relais)   (mouvement dans      par          (produit, marque,       └─► Grocy (à venir)
+                            une zone tracée)    ouverture     variante, sens)
+```
+
+## Ce qui marche aujourd'hui
+
+- Détection d'une ouverture par mouvement dans une zone tracée sur l'image.
+- Sélection de 8 images nettes, réparties sur toute l'ouverture.
+- Reconnaissance du produit, de la marque, de la variante et du sens par Gemini, avec deux modèles de secours.
+- Page web protégée par mot de passe : tracé de la zone, photos, réponses de Gemini, boutons « Juste / Faux » et scores.
+- Aucune image envoyée à Google tant qu'aucune clé n'est fournie, et effacement automatique des images.
+
+## Documentation
+
+| Page | Contenu |
 |---|---|
-| Page de réglage | http://100.81.164.47:8100 (identifiant libre, mot de passe `WEB_PASSWORD`) |
-| Grocy | http://100.81.164.47:8101 |
+| [Architecture](docs/architecture.md) | Les briques, le parcours d'une image, les choix techniques |
+| [Installation](docs/installation.md) | Prérequis, variables, déploiement avec Docker Compose |
+| [Utilisation](docs/utilisation.md) | Tracer la zone, faire les essais, lire les scores |
+| [Résultats](docs/resultats.md) | Journal des essais, mesures et problèmes rencontrés |
+| [Vie privée et sécurité](docs/vie-privee-et-securite.md) | Ce qui est filmé, envoyé, conservé et exposé |
+| [Feuille de route](ROADMAP.md) | Phases, critères de réussite et prochaines étapes |
 
-## Mise en service
+## Démarrage rapide
 
-1. Dokploy → projet FridgeIO → `fridge-vision` → Environment : remplir les valeurs décrites dans `.env.example`, enregistrer, puis Deploy.
-2. Ouvrir la page de réglage et tracer la zone autour de l'ouverture du frigo.
-3. Ouvrir le frigo 20 fois avec un produit à la fois. Pour chaque ouverture, dire si la marque est lisible, puis juger la réponse de Gemini avec les boutons « Juste » et « Faux ».
-4. Grocy : changer tout de suite le mot de passe d'origine du compte `admin`.
+```bash
+cp .env.example .env   # puis remplir l'adresse RTSP et le mot de passe de la page
+docker compose up -d --build
+```
 
-Objectifs : au moins 90 % des ouvertures détectées et 15 marques lisibles sur 20 (phase 1), puis 80 % de produits, 60 % de marques et 85 % de sens corrects (phase 2).
-
-## Fonctionnement
-
-- `capture` lit le flux relayé par go2rtc, détecte le mouvement dans la zone et garde 8 images par ouverture.
-- `vision` envoie à Google les images des ouvertures de moins d'une heure, 100 analyses par jour au plus. Si le modèle principal est saturé, deux modèles de secours prennent le relais. Sans `GEMINI_API_KEY`, rien n'est envoyé.
-- `web` affiche les ouvertures, les réponses de Gemini et les scores.
-- Rien n'est écrit automatiquement dans Grocy pendant le POC.
-- Images : effacées après 14 jours ou au-delà d'environ 2 Go. Non sauvegardées. Grocy est sauvegardé chaque jour à 5 h sur Backblaze.
-
-Détail des scores, dans le conteneur `vision` : `python -m fridge_vision.eval` (`--rerun` renvoie à Gemini les ouvertures notées).
-
-## Déploiement et retour arrière
-
-Pas de déploiement automatique : après une fusion, lancer Deploy dans Dokploy. Pour revenir en arrière, déployer un commit précédent. Pour couper l'accès à la caméra, retirer la route dans la console Tailscale.
+Avant de lancer, adapter l'adresse d'écoute de la page dans `docker-compose.yml`. Détails dans le [guide d'installation](docs/installation.md).
 
 ## Développement
 
-`uv sync` puis `uv run pytest -q`.
+Python 3.12 et [uv](https://docs.astral.sh/uv/) :
+
+```bash
+uv sync
+uv run pytest -q
+```
+
+Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `web.py` et `static/` (page), `eval.py` (scores).

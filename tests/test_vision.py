@@ -120,7 +120,7 @@ def test_page_is_locked_without_password(monkeypatch, tmp_path):
 def test_labels_are_merged(tmp_path):
     path = session(tmp_path)
     client = TestClient(web.create_app(tmp_path, "test-password-only"))
-    client.auth = ("louis", "test-password-only")
+    client.auth = ("test", "test-password-only")
     url = f"/api/sessions/{path.name}/label"
     assert client.put(url, json={"readable": True}).status_code == 200
     assert client.put(url, json={"product": "lait", "brand": "", "direction": None}).status_code == 200
@@ -147,7 +147,7 @@ def test_verdicts_win_over_the_word_comparison(tmp_path):
     path = session(tmp_path)
     analyse_session(path, Fake(answer(ITEM)), 1010)
     client = TestClient(web.create_app(tmp_path, "test-password-only"))
-    client.auth = ("louis", "test-password-only")
+    client.auth = ("test", "test-password-only")
     url = f"/api/sessions/{path.name}/label"
 
     def scores():
@@ -169,7 +169,7 @@ def test_useless_scan_is_not_scored_but_a_missed_product_is(tmp_path):
     path = session(tmp_path)
     analyse_session(path, Fake(answer()), 1010)
     client = TestClient(web.create_app(tmp_path, "test-password-only"))
-    client.auth = ("louis", "test-password-only")
+    client.auth = ("test", "test-password-only")
     url = f"/api/sessions/{path.name}/label"
     client.put(url, json={"verdict_at": 1010, "nothing_passed": True, "product_ok": None})
     state = client.get("/api/state").json()

@@ -22,7 +22,7 @@ class Label(BaseModel):
     product: str | None = Field(None, max_length=80)
     brand: str | None = Field(None, max_length=80)
     direction: Literal["in", "out"] | None = None
-    # What Louis thinks of the answer dated verdict_at
+    # The reviewer's opinion of the answer dated verdict_at
     product_ok: bool | None = None
     brand_ok: bool | None = None
     direction_ok: bool | None = None
