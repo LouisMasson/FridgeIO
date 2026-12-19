@@ -43,7 +43,7 @@ docker compose up -d --build
 
 La page écoute sur le port 8100, lié par défaut à `127.0.0.1` (accès local seulement). Pour un accès distant par Tailscale, définir `BIND_ADDRESS` avec l'adresse Tailscale du serveur — sans jamais mettre `0.0.0.0`, afin de ne pas publier la page sur Internet.
 
-Grocy se déploie à part : `docker compose -f grocy/docker-compose.yml up -d`, puis changer immédiatement le mot de passe `admin` d'origine.
+Grocy se déploie à part : `docker compose --env-file .env -f grocy/docker-compose.yml up -d` (sans `--env-file`, la valeur de `BIND_ADDRESS` n'est pas lue), puis changer immédiatement le mot de passe `admin` d'origine.
 
 ## Mettre à jour et revenir en arrière
 

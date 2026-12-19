@@ -48,3 +48,7 @@ uv run pytest -q
 ```
 
 Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `web.py` et `static/` (page), `eval.py` (scores).
+
+## Licence
+
+[MIT](LICENSE). Pour contribuer, voir [CONTRIBUTING.md](CONTRIBUTING.md).

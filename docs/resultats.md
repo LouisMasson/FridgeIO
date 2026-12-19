@@ -22,7 +22,7 @@ Cette page garde la trace de ce qui a été mesuré, de ce qui a échoué et de 
 
 ### 16 décembre 2026 · Premier essai sur banc, avec la vraie caméra
 
-Banc d'essai dans une chambre, hors cuisine, avec 4 produits.
+Banc d'essai hors cuisine, avec 4 produits.
 
 - La détection fonctionne dès le premier passage.
 - La reconnaissance échoue presque toujours : le modèle prévu, `gemini-3.8-flash`, est saturé. Il renvoie des erreurs 503 ou met plus d'une minute, et même 17 à 27 secondes pour une simple image de test.
