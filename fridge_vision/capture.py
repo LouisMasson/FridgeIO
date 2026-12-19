@@ -75,6 +75,42 @@ class MotionDetector:
         return changed
 
 
+class RestingReference:
+    """Slow snapshot of the zone at rest (door closed), used to end an opening.
+
+    Unlike the motion background (which adapts in ~8 s), this reference only
+    refreshes after `calm_seconds` of stillness, so a lingering person or a quick
+    light change does not move it. `similarity` is 1.0 for the closed door and
+    drops while the door is open.
+    """
+
+    def __init__(self, calm_seconds: float):
+        self.calm_seconds = calm_seconds
+        self.snapshot: np.ndarray | None = None  # small gray float32
+        self.calm_since: float | None = None  # set when stillness begins, None while moving
+
+    def similarity(self, gray: np.ndarray, ts: float, moving: bool) -> float:
+        if moving:
+            self.calm_since = None
+        elif self.calm_since is None:
+            self.calm_since = ts
+        small = self._small(gray)
+        if self.snapshot is None:
+            self.snapshot = small
+        elif self.calm_since is not None and ts - self.calm_since >= self.calm_seconds:
+            self.snapshot = small  # a lasting light change is absorbed here
+        diff = float(np.mean(np.abs(small - self.snapshot)))
+        return float(np.clip(1.0 - diff / 255.0, 0.0, 1.0))
+
+    @staticmethod
+    def _small(gray: np.ndarray) -> np.ndarray:
+        scale = ANALYSIS_SIZE / max(gray.shape)
+        if scale < 1:
+            size = [max(1, round(side * scale)) for side in gray.shape[::-1]]
+            gray = cv2.resize(gray, size, interpolation=cv2.INTER_AREA)
+        return cv2.GaussianBlur(gray, (5, 5), 0).astype(np.float32)
+
+
 class Capture:
     def __init__(self, settings: Settings, clock=time.time):
         self.s = settings
@@ -121,8 +157,10 @@ class Capture:
 
     def _read(self, capture, recorder: Recorder) -> bool:
         detector, roi = MotionDetector(), load_roi(self.s.data_dir)
+        reference = RestingReference(self.s.reference_calm_seconds)
         interval = 1 / self.s.process_fps
         last = due = next_status = peak = 0.0
+        discarded = 0
         received = False
         # Grab every frame so that no delay builds up, but convert only those analysed.
         while not self.stop.is_set() and capture.grab():
@@ -146,8 +184,12 @@ class Capture:
 
             gray = crop_gray(image, roi)
             motion = detector.score(gray, now)
-            frame = Frame(now, jpeg.tobytes(), sharpness(gray))
-            self.save(recorder.add(frame, motion))
+            rest = reference.similarity(gray, now, motion >= self.s.motion_threshold)
+            frame = Frame(now, jpeg.tobytes(), sharpness(gray), motion)
+            self.save(recorder.add(frame, motion, rest))
+            if recorder.discarded != discarded:
+                discarded = recorder.discarded
+                log.info("ignored %d trigger(s) below the minimum peak motion", discarded)
 
             peak = max(peak, motion)
             if now >= next_status:
@@ -160,6 +202,7 @@ class Capture:
                 if new_roi != roi:
                     log.info("detection zone changed")
                     detector, roi = MotionDetector(), new_roi
+                    reference = RestingReference(self.s.reference_calm_seconds)
         return received
 
     def housekeeping(self, connected: bool, motion: float = 0.0) -> None:

@@ -58,4 +58,4 @@ Vingt ouvertures devant le vrai frigo, en alternant entrées et sorties : détec
 
 ## Coût
 
-Avec le quota gratuit de Google, les essais n'ont rien coûté. Au tarif payant, l'estimation est inférieure à un centime par ouverture (8 images en 1080p et une courte réponse), à confirmer sur une facture réelle.
+Avec le quota gratuit de Google, les essais n'ont rien coûté. Au tarif payant, l'estimation est inférieure à un centime par ouverture (jusqu'à 16 images en 1080p et une courte réponse), à confirmer sur une facture réelle.

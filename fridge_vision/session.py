@@ -2,7 +2,7 @@
 import os
 import shutil
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +15,7 @@ class Frame:
     ts: float  # epoch seconds
     jpeg: bytes
     sharpness: float
+    motion: float = 0.0  # share of changed pixels when this frame was captured
 
 
 @dataclass(frozen=True)
@@ -26,40 +27,74 @@ class Session:
 
 
 def thin(frames: list[Frame], limit: int) -> list[Frame]:
-    """Drop the blurrier frame of the closest pair until `limit` remain.
+    """Cut the list into `limit` equal parts and keep the sharpest frame of each.
 
     The result stays in time order, sharp, and spread over time.
     """
-    frames = list(frames)
-    while len(frames) > max(1, limit):
-        i = min(range(len(frames) - 1), key=lambda n: frames[n + 1].ts - frames[n].ts)
-        del frames[i if frames[i].sharpness < frames[i + 1].sharpness else i + 1]
-    return frames
+    limit, count = max(1, limit), len(frames)
+    if count <= limit:
+        return list(frames)
+    parts = (frames[i * count // limit:(i + 1) * count // limit] for i in range(limit))
+    return [max(part, key=lambda f: f.sharpness) for part in parts]
+
+
+def select(before: list[Frame], during: list[Frame], after: list[Frame], limit: int,
+           threshold: float) -> list[Frame]:
+    """Choose the final images: a little context, then mostly the moments of activity.
+
+    The scene before the opening and the closed door after it are always represented: they
+    tell whether a product came in or out. A quarter of the remaining images is left
+    to calm moments, so that a product held still to show its label is never dropped.
+    """
+    limit = max(1, limit)
+    before = thin(before, limit // 8)
+    after = after[-1:]
+    active = [f for f in during if f.motion >= threshold]
+    still = [f for f in during if f.motion < threshold]
+    room = max(0, limit - len(before) - len(after))
+    calm = min(len(still), room // 4)
+    kept = thin(active, room - calm) if room > calm else []
+    if room > len(kept):
+        kept += thin(still, room - len(kept))
+    return thin(sorted(before + kept + after, key=lambda f: f.ts), limit)
 
 
 class Recorder:
-    """Turn (frame, motion score) pairs into sessions.
+    """Turn (frame, motion, rest) triples into sessions.
 
-    Memory is bounded: `buffer_seconds` of pre-roll, `quiet_seconds` of calm frames and
-    4 x `top_frames` candidates, however long the session lasts.
+    `rest` is how similar the zone is to a slowly-refreshed resting snapshot
+    (1.0 = door closed). An opening ends when the door is closed again for
+    `rest_confirm_seconds`, or after `max_session_seconds` as a safety net.
+    Memory stays bounded: `buffer_seconds` of pre-roll, then one image per
+    1 / `action_fps` second, for `max_session_seconds` at most.
     """
 
     def __init__(self, settings: Settings):
         self.s = settings
         self.buffer: deque[Frame] = deque()  # frames seen while no session is open
+        self.preroll: list[Frame] = []       # scene before the opening
+        self.candidates: list[Frame] = []    # sharpest frame of each time slot
+        self.after: list[Frame] = []         # last frame with the door closed again
         self.motion_since: float | None = None
+        self.rest_since: float | None = None
         self.recording = False
+        self.peak = 0.0
+        self.started_at = 0.0
+        self.last_motion = 0.0
+        self.discarded = 0  # weak triggers dropped (peak below min_peak_motion)
 
-    def add(self, frame: Frame, motion: float) -> Session | None:
+    def add(self, frame: Frame, motion: float, rest: float = 0.0) -> Session | None:
         """Feed one frame. Return the session if this frame closes it."""
         moving = motion >= self.s.motion_threshold
         if self.recording:
-            return self._record(frame, motion, moving)
+            return self._record(frame, motion, moving, rest)
 
         self.buffer.append(frame)
         while frame.ts - self.buffer[0].ts > self.s.buffer_seconds:
             self.buffer.popleft()
-        if not moving:
+        # The motion background needs seconds to forget the open door. A zone that looks
+        # closed again must not start a new session.
+        if not moving or rest >= self.s.rest_threshold:
             self.motion_since = None
             return None
         if self.motion_since is None:
@@ -70,42 +105,62 @@ class Recorder:
             self._open(frame)
         return None
 
-    def finish(self) -> Session | None:
-        """Close the open session, if any (stream lost, shutdown, max duration, calm)."""
-        session = None
-        if self.recording:
-            frames = thin(self.candidates, self.s.top_frames)
-            session = Session(self.started_at, self.last_motion, self.peak, frames)
-        # Calm frames that ended the session become the pre-roll of the next one.
-        self.buffer = deque(self.calm if self.recording else ())
-        self.recording = False
-        self.motion_since = None
-        return session
-
     def _open(self, frame: Frame) -> None:
-        # The pre-roll mostly shows a still scene: cap its share of the final frames.
         before = [f for f in self.buffer if f.ts < self.motion_since]
         during = [f for f in self.buffer if f.ts >= self.motion_since]
-        self.candidates = thin(before, self.s.top_frames // 4) + during
-        self.started_at = self.buffer[0].ts
+        self.preroll = thin(before, self.s.max_frames // 4)
+        self.candidates = []
+        for f in during:
+            self._keep(f)
+        self.started_at = self.buffer[0].ts if self.buffer else frame.ts
         self.last_motion = frame.ts
-        self.calm: list[Frame] = []
+        self.rest_since = None
         self.buffer.clear()
         self.recording = True
 
-    def _record(self, frame: Frame, motion: float, moving: bool) -> Session | None:
+    def _keep(self, frame: Frame) -> None:
+        """Keep the sharpest frame of each slot, with the strongest motion seen in it."""
+        def slot(f: Frame) -> int:
+            return int((f.ts - self.motion_since) * self.s.action_fps)
+        if self.candidates and slot(self.candidates[-1]) == slot(frame):
+            other = self.candidates.pop()
+            best = frame if frame.sharpness > other.sharpness else other
+            frame = replace(best, motion=max(frame.motion, other.motion))
+        self.candidates.append(frame)
+
+    def _record(self, frame: Frame, motion: float, moving: bool, rest: float) -> Session | None:
         self.peak = max(self.peak, motion)
-        # Calm frames only count if motion resumes: the still scene at the end is the
-        # sharpest part of a session, and the least useful.
-        self.calm.append(frame)
         if moving:
             self.last_motion = frame.ts
-            self.candidates = thin(self.candidates + self.calm, 4 * self.s.top_frames)
-            self.calm = []
-        if (frame.ts - self.last_motion >= self.s.quiet_seconds
+        if rest >= self.s.rest_threshold:
+            self.after = [frame]  # nothing to see: one image is enough
+            if self.rest_since is None:
+                self.rest_since = frame.ts
+        else:
+            self._keep(frame)
+            self.rest_since = None
+        if (self.rest_since is not None and frame.ts - self.rest_since >= self.s.rest_confirm_seconds
                 or frame.ts - self.motion_since >= self.s.max_session_seconds):
             return self.finish()
         return None
+
+    def finish(self) -> Session | None:
+        """Close the open session, if any (stream lost, shutdown, door closed, max duration)."""
+        session = None
+        if self.recording:
+            if self.peak < self.s.min_peak_motion:
+                self.discarded += 1  # the door never really opened: no images kept
+            else:
+                frames = select(self.preroll, self.candidates, self.after, self.s.max_frames,
+                                self.s.motion_threshold)
+                session = Session(self.started_at, self.last_motion, self.peak, frames)
+        self.preroll, self.candidates, self.after = [], [], []
+        self.buffer.clear()
+        self.recording = False
+        self.motion_since = None
+        self.rest_since = None
+        self.peak = 0.0
+        return session
 
 
 def session_id(ts: float) -> str:

@@ -4,7 +4,7 @@ Une caméra dans une cuisine filme aussi les personnes qui y passent. Le projet 
 
 ## Ce qui est filmé et conservé
 
-- La caméra filme en continu, mais seules les **ouvertures** sont enregistrées : 8 images chacune.
+- La caméra filme en continu, mais seules les **ouvertures** sont enregistrées : 16 images au plus chacune.
 - Les images sont **effacées après 14 jours**, ou plus tôt si elles dépassent environ 2 Go. Elles ne sont pas sauvegardées.
 - Une image récente (`latest.jpg`) sert au tracé de la zone. Elle est remplacée en continu.
 - L'adresse de la caméra, qui contient son mot de passe, n'est jamais écrite dans les journaux.
@@ -12,7 +12,7 @@ Une caméra dans une cuisine filme aussi les personnes qui y passent. Le projet 
 ## Ce qui est envoyé à Google
 
 - Rien tant que `GEMINI_API_KEY` est vide.
-- Avec une clé : les 8 images de chaque ouverture de **moins d'une heure**, dans la limite de 100 analyses par jour. Une personne présente dans la zone peut apparaître sur ces images.
+- Avec une clé : les images de chaque ouverture de **moins d'une heure** (16 au plus), dans la limite de 100 analyses par jour. Une personne présente dans la zone peut apparaître sur ces images.
 - Avec l'offre gratuite de Google, les conditions d'utilisation des données diffèrent de l'offre payante selon le pays. Les vérifier avant un usage réel.
 
 ## Ce qui est exposé

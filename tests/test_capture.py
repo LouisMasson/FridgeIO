@@ -14,9 +14,9 @@ import numpy as np
 import pytest
 
 from fridge_vision import capture
-from fridge_vision.capture import Capture, MotionDetector, crop_gray, sharpness
+from fridge_vision.capture import Capture, MotionDetector, RestingReference, crop_gray, sharpness
 from fridge_vision.config import Settings
-from fridge_vision.session import Frame, Recorder, Session, purge, save_session, session_id, thin
+from fridge_vision.session import Frame, Recorder, Session, purge, save_session, select, session_id, thin
 from fridge_vision.storage import SESSION_ID, Roi, read_json, save_roi
 
 T0 = 1_700_000_000.0  # 2023-11-14 22:13:20 UTC
@@ -24,15 +24,31 @@ FPS = 8
 SECRET = "hunter2"
 
 
-def feed(recorder, start, seconds, motion, sharp=lambda i: 10.0):
-    """Feed frames at 8 fps. Return (sessions, next timestamp)."""
+def feed(recorder, start, seconds, motion, rest=0.0, sharp=lambda i: 10.0):
+    """Feed `seconds` of frames at FPS. `motion` and `rest` may be values or t -> value."""
     sessions = []
     count = round(seconds * FPS)
     for i in range(count):
-        session = recorder.add(Frame(start + i / FPS, b"jpeg", sharp(i)), motion)
+        t = start + i / FPS
+        m = motion(t) if callable(motion) else motion
+        r = rest(t) if callable(rest) else rest
+        session = recorder.add(Frame(t, b"jpeg", sharp(i), m), m, r)
         if session:
             sessions.append(session)
     return sessions, start + count / FPS
+
+
+def door(recorder, start, open_seconds, closed_seconds):
+    """Open then close the door: motion follows, rest mirrors the door state."""
+    sessions = []
+    t = start
+    got, t = feed(recorder, t, closed_seconds, 0.0, rest=1.0)   # calm, door closed
+    sessions += got
+    got, t = feed(recorder, t, open_seconds, 0.8, rest=0.0)     # door open
+    sessions += got
+    got, t = feed(recorder, t, closed_seconds, 0.0, rest=1.0)   # door closed again
+    sessions += got
+    return sessions, t
 
 
 def scene(width=640, height=360):
@@ -49,25 +65,24 @@ def scores(images, roi=Roi(), fps=FPS):
 
 # --- state machine ---
 
-def test_triggers_with_preroll_and_closes_after_quiet():
+def test_triggers_with_preroll_and_closes_when_door_closes():
     recorder = Recorder(Settings())
-    _, t = feed(recorder, T0, 10, 0.0)
+    _, t = feed(recorder, T0, 10, 0.0, rest=1.0)
     onset = t
-    sessions, t = feed(recorder, t, 2, 0.3)
-    assert sessions == [] and recorder.recording
+    got, t = feed(recorder, t, 2, 0.5, rest=0.0)
+    assert got == [] and recorder.recording
     last_motion = t - 1 / FPS
-    sessions, _ = feed(recorder, t, 5, 0.0)
+    got, _ = feed(recorder, t, 3, 0.0, rest=1.0)
 
-    [session] = sessions
+    [session] = got
     assert not recorder.recording
     assert 4.5 <= onset - session.started_at <= 5.0
     assert session.ended_at == last_motion
-    assert session.peak_motion == 0.3
-    assert len(session.frames) == 8
+    assert session.peak_motion == 0.5
     times = [f.ts for f in session.frames]
     assert times == sorted(times)
-    assert 1 <= sum(ts < onset for ts in times) <= 2  # pre-roll, without crowding out the action
-    assert times[-1] <= last_motion
+    assert 1 <= len(session.frames) <= 16
+    assert 1 <= sum(ts < onset for ts in times) <= 4  # pre-roll, without crowding the action
 
 
 def test_short_or_weak_motion_is_ignored():
@@ -79,29 +94,61 @@ def test_short_or_weak_motion_is_ignored():
             assert sessions == [] and not recorder.recording
 
 
-def test_brief_calm_does_not_split_a_session():
+def test_a_brief_door_close_does_not_split_a_session():
     recorder = Recorder(Settings())
     closed = []
     t = T0
-    for seconds, motion in ((2, 0.3), (2, 0.0), (2, 0.3), (4, 0.0)):
-        sessions, t = feed(recorder, t, seconds, motion)
+    # open, a brief close too short to confirm (rest < rest_confirm_seconds), open again, close
+    for seconds, motion, rest in ((4, 0.0, 1.0), (2, 0.5, 0.0), (0.8, 0.0, 1.0), (2, 0.5, 0.0), (4, 0.0, 1.0)):
+        sessions, t = feed(recorder, t, seconds, motion, rest)
         closed += sessions
     assert len(closed) == 1
 
 
-def test_max_duration_and_bounded_memory():
+def test_two_close_passages_become_two_sessions():
     recorder = Recorder(Settings())
-    sessions, most = [], 0
-    for i in range(61 * FPS):
-        session = recorder.add(Frame(T0 + i / FPS, b"jpeg", float(i % 7)), 0.9)
-        sessions += [session] if session else []
-        if recorder.recording:
-            most = max(most, len(recorder.candidates) + len(recorder.calm) + len(recorder.buffer))
+    sessions = []
+    t = T0
+    for seconds, motion, rest in ((4, 0.0, 1.0), (2, 0.8, 0.0), (2, 0.0, 1.0),
+                                  (2, 0.8, 0.0), (4, 0.0, 1.0)):
+        got, t = feed(recorder, t, seconds, motion, rest)
+        sessions += got
+    assert len(sessions) == 2
+
+
+def test_a_long_open_door_stays_one_session():
+    recorder = Recorder(Settings())
+    sessions, t = door(recorder, T0, open_seconds=20, closed_seconds=4)
+    assert len(sessions) == 1
+    assert 23 <= sessions[0].ended_at - sessions[0].started_at <= 24  # 4 s before, 20 s open
+
+
+def test_a_passage_in_front_of_the_fridge_is_discarded():
+    recorder = Recorder(Settings())
+    sessions = []
+    t = T0
+    for seconds, motion, rest in ((4, 0.0, 1.0), (3, 0.15, 0.0), (3, 0.0, 1.0)):
+        got, t = feed(recorder, t, seconds, motion, rest)
+        sessions += got
+    assert sessions == []
+    assert recorder.discarded == 1
+
+
+def test_max_duration_is_a_safety_net():
+    recorder = Recorder(Settings())
+    sessions, _ = feed(recorder, T0, 35, 0.8, rest=0.0)
     [session] = sessions
-    assert session.ended_at - session.started_at == 60
-    assert most <= 32
-    gaps = np.diff([f.ts for f in session.frames])
-    assert len(session.frames) == 8 and gaps.max() < 30
+    assert 29 <= session.ended_at - session.started_at <= 31
+
+
+def test_memory_stays_bounded():
+    recorder = Recorder(Settings())
+    most = 0
+    for i in range(40 * FPS):
+        recorder.add(Frame(T0 + i / FPS, b"", float(i % 7), 0.8), 0.8, 0.0)
+        if recorder.recording:
+            most = max(most, len(recorder.candidates) + len(recorder.preroll))
+    assert most <= 30 * 2 + 1 + 16 // 4  # one image per half second, plus the pre-roll
 
 
 def test_idle_buffer_is_bounded_by_time():
@@ -113,7 +160,7 @@ def test_idle_buffer_is_bounded_by_time():
 def test_finish_keeps_an_interrupted_session():
     recorder = Recorder(Settings())
     assert recorder.finish() is None
-    feed(recorder, T0, 1, 0.3)
+    feed(recorder, T0, 1, 0.5)
     assert recorder.finish().frames
     assert recorder.finish() is None
 
@@ -125,6 +172,37 @@ def test_thin_keeps_sharp_frames_spread_over_time():
     assert [f.sharpness for f in kept] == [100.0] * 8
     assert np.allclose(np.diff([f.ts for f in kept]), 1.0)
     assert thin(frames[:3], 8) == frames[:3]
+
+
+def test_a_product_visible_one_second_gets_two_images():
+    recorder = Recorder(Settings())
+    _, t = feed(recorder, T0, 5, 0.0, rest=1.0)
+    _, t = feed(recorder, t, 2, 0.8)
+    shown = t
+    _, t = feed(recorder, t, 1, 0.4)
+    _, t = feed(recorder, t, 3, 0.8)
+    [session], _ = feed(recorder, t, 3, 0.0, rest=1.0)
+    assert sum(shown <= f.ts < shown + 1 for f in session.frames) >= 2
+
+
+def test_long_opening_is_covered_from_start_to_end():
+    recorder = Recorder(Settings())
+    _, onset = feed(recorder, T0, 5, 0.0, rest=1.0)
+    _, calm = feed(recorder, onset, 10, 0.8)
+    _, t = feed(recorder, calm, 2, 0.01)  # product held still to show its label
+    _, end = feed(recorder, t, 12, 0.8)
+    [session], _ = feed(recorder, end, 3, 0.0, rest=1.0)
+    times = [f.ts for f in session.frames]
+    assert len(times) == 16
+    assert times[0] < onset and times[-1] >= end  # scene before and after
+    assert any(calm <= ts < calm + 2 for ts in times)
+    assert max(np.diff([ts for ts in times if ts >= onset])) <= 4  # it was 14.6 s in the kitchen
+
+
+def test_select_respects_small_limits():
+    frames = [Frame(T0 + i, b"", 1.0, 0.8) for i in range(10)]
+    for limit in (1, 2, 3, 16):
+        assert 1 <= len(select(frames[:4], frames[4:8], frames[8:], limit, 0.04)) <= limit
 
 
 # --- image analysis ---
@@ -156,6 +234,33 @@ def test_lasting_light_change_is_absorbed():
 def test_sharpness_ranks_a_blurred_image_lower():
     gray = crop_gray(scene(), Roi())
     assert sharpness(gray) > 2 * sharpness(cv2.GaussianBlur(gray, (9, 9), 0))
+
+
+def test_resting_reference_sees_a_closed_door():
+    reference = RestingReference(30.0)
+    closed = crop_gray(scene(), Roi())
+    open_ = crop_gray(np.clip(scene().astype(int) + 120, 0, 255).astype(np.uint8), Roi())
+    t = T0
+    for _ in range(8):
+        reference.similarity(closed, t, False)
+        t += 1 / FPS
+    assert reference.similarity(closed, t, False) > 0.97
+    assert reference.similarity(closed, t, False) > reference.similarity(open_, t, False)
+
+
+def test_resting_reference_absorbs_a_light_change():
+    reference = RestingReference(calm_seconds=5.0)
+    dark = crop_gray(scene(), Roi())
+    bright = crop_gray(np.clip(scene().astype(int) + 70, 0, 255).astype(np.uint8), Roi())
+    t = T0
+    for _ in range(8):
+        reference.similarity(dark, t, False)
+        t += 1 / FPS
+    assert reference.similarity(bright, t, False) < 0.9  # the light changed
+    for _ in range(6 * FPS):  # still at the new light level for longer than calm_seconds
+        reference.similarity(bright, t, False)
+        t += 1 / FPS
+    assert reference.similarity(bright, t, False) > 0.97  # the reference caught up
 
 
 # --- files ---
@@ -222,12 +327,9 @@ def test_end_to_end_on_a_local_video(tmp_path):
     video = tmp_path / "video.avi"
     writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
     assert writer.isOpened()
+    bright = np.clip(scene().astype(int) + 100, 0, 255).astype(np.uint8)
     for i in range(14 * fps):
-        image = scene()
-        if 4 * fps <= i < 7 * fps:  # something crosses the image between 4 s and 7 s
-            x = (i - 4 * fps) * 18
-            cv2.rectangle(image, (x, 80), (x + 100, 280), (255, 255, 255), -1)
-        writer.write(image)
+        writer.write(bright if 4 * fps <= i < 7 * fps else scene())
     writer.release()
 
     data = tmp_path / "data"
@@ -239,14 +341,32 @@ def test_end_to_end_on_a_local_video(tmp_path):
 
     [folder] = (data / "sessions").iterdir()
     meta = read_json(folder / "session.json")
-    assert meta["started_at"] < T0 + 4.5 and T0 + 6 < meta["ended_at"] < T0 + 10
-    assert meta["peak_motion"] > 0.04
-    assert len(meta["frames"]) == 8
+    assert meta["started_at"] < T0 + 4.5 and T0 + 6 < meta["ended_at"] < T0 + 12
+    assert meta["peak_motion"] > 0.3
+    assert 1 <= len(meta["frames"]) <= 16
     for frame in meta["frames"]:
         assert cv2.imread(str(folder / frame["file"])).shape == (360, 640, 3)
     assert cv2.imread(str(data / "latest.jpg")).shape == (360, 640, 3)
     status = read_json(data / "status.json")
     assert status["connected"] is True and status["updated_at"] > T0
+
+
+def test_two_quick_openings_on_a_local_video(tmp_path):
+    fps = 10
+    video = tmp_path / "video.avi"
+    writer = cv2.VideoWriter(str(video), cv2.VideoWriter_fourcc(*"MJPG"), fps, (640, 360))
+    assert writer.isOpened()
+    open_door = np.clip(scene().astype(int) + 100, 0, 255).astype(np.uint8)
+    for seconds, image in ((5, scene()), (6, open_door), (3, scene()), (6, open_door), (6, scene())):
+        for _ in range(seconds * fps):
+            writer.write(image)
+    writer.release()
+
+    ticks = itertools.count()
+    service = Capture(Settings(stream_url=str(video), data_dir=tmp_path),
+                      clock=lambda: T0 + next(ticks) / fps)
+    assert service.stream() is True
+    assert len(list((tmp_path / "sessions").iterdir())) == 2  # no ghost after each closing
 
 
 def test_retry_delay_grows_and_is_capped(tmp_path, monkeypatch, caplog):
