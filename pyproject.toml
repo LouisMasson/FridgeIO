@@ -1,6 +1,8 @@
 [project]
 name = "fridge-vision"
 version = "0.1.0"
+license = "MIT"
+authors = [{ name = "Louis Masson" }]
 requires-python = ">=3.12,<3.13"
 dependencies = ["fastapi", "uvicorn", "opencv-python-headless", "numpy", "httpx"]
 
