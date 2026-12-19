@@ -1,5 +1,8 @@
 import json
+import shutil
+import subprocess
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,6 +11,7 @@ from fridge_vision.storage import Roi, load_roi, write_json
 from fridge_vision.web import create_app
 
 PASSWORD = "test-password-only"
+ROOT = Path(__file__).parent.parent
 SID = "20260101-120000-000"
 
 
@@ -68,3 +72,18 @@ def test_page_has_no_inline_code(client):
         assert "style=" not in page.text and "<script>" not in page.text
     assert "style=" not in client.get("/static/app.js").text
     assert json.loads(client.get("/api/state").text)["roi"]["w"] == 1.0
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node")
+def test_each_product_gets_its_drawing():
+    expected = {
+        "Skyr Nature": "yaourt", "Crème fraiche": "yaourt", "Yaourts à la myrtille": "yaourt", "Madame Loik": "yaourt",
+        "lait demi-écrémé": "lait", "boisson végétale barista": "lait", "beurre": "beurre", "comté Montallier": "part",
+        "Reblochon": "fromage", "fromage rapée": "rape", "Ketchup Zero": "ketchup", "jambon Le Supérieur": "jambon",
+        "lardons Fumés": "lardons", "salade cœur de laitue": "salade", "Œufs": "oeufs", "Pommes de terre": "legumes",
+    }
+    code = (ROOT / "fridge_vision/static/icons.js").read_text() + (
+        ";const missing = [...KINDS.map(([k]) => k), ...Object.values(BY_GROUP)].filter((k) => !ICONS[k]);"
+        f"console.log(JSON.stringify([{json.dumps(list(expected))}.map((n) => kind(n, 'Produits laitiers')), missing]))")
+    result = subprocess.run(["node", "-"], input=code, capture_output=True, text=True, check=True)
+    assert json.loads(result.stdout) == [list(expected.values()), []]

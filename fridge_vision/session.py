@@ -63,7 +63,8 @@ class Recorder:
     """Turn (frame, motion, rest) triples into sessions.
 
     `rest` is how similar the zone is to a slowly-refreshed resting snapshot
-    (1.0 = door closed). An opening ends when the door is closed again for
+    (1.0 = door closed, 0.0 = shelves visible). An opening starts with the door, not with
+    someone walking by; what they showed just before is kept. It ends when the door is closed again for
     `rest_confirm_seconds`, or after `max_session_seconds` as a safety net.
     Memory stays bounded: `buffer_seconds` of pre-roll, then one image per
     1 / `action_fps` second, for `max_session_seconds` at most.
@@ -76,6 +77,7 @@ class Recorder:
         self.candidates: list[Frame] = []    # sharpest frame of each time slot
         self.after: list[Frame] = []         # last frame with the door closed again
         self.motion_since: float | None = None
+        self.opened_at = 0.0
         self.rest_since: float | None = None
         self.recording = False
         self.peak = 0.0
@@ -106,6 +108,9 @@ class Recorder:
         return None
 
     def _open(self, frame: Frame) -> None:
+        self.opened_at = self.motion_since
+        # A label is often shown in front of the closed door: it belongs to the action.
+        self.motion_since = next(f.ts for f in self.buffer if f.motion >= self.s.motion_threshold)
         before = [f for f in self.buffer if f.ts < self.motion_since]
         during = [f for f in self.buffer if f.ts >= self.motion_since]
         self.preroll = thin(before, self.s.max_frames // 4)
@@ -140,7 +145,7 @@ class Recorder:
             self._keep(frame)
             self.rest_since = None
         if (self.rest_since is not None and frame.ts - self.rest_since >= self.s.rest_confirm_seconds
-                or frame.ts - self.motion_since >= self.s.max_session_seconds):
+                or frame.ts - self.opened_at >= self.s.max_session_seconds):
             return self.finish()
         return None
 

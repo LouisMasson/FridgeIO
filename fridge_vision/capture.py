@@ -35,6 +35,7 @@ PURGE_SECONDS = 600.0
 JPEG_QUALITY = 92
 ANALYSIS_SIZE = 320  # longest side of the zone when looking for motion
 PIXEL_DELTA = 20  # grey levels (0..255) for a pixel to count as changed
+REFERENCE_MAX_AGE = 600.0  # seconds without images before the closed door is learnt again
 BACKGROUND_SECONDS = 8.0  # time constant: a new light level is absorbed in 10 to 20 s
 
 
@@ -80,13 +81,17 @@ class RestingReference:
 
     Unlike the motion background (which adapts in ~8 s), this reference only
     refreshes after `calm_seconds` of stillness, so a lingering person or a quick
-    light change does not move it. `similarity` is 1.0 for the closed door and
-    drops while the door is open.
+    light change does not move it. `similarity` is 1.0 for the closed door, a little
+    less with someone standing in front of it, and 0.0 once the shelves are visible:
+    they hold many more details than the door, whoever stands in the zone.
     """
 
-    def __init__(self, calm_seconds: float):
+    def __init__(self, calm_seconds: float, open_sharpness_ratio: float = 3.0):
         self.calm_seconds = calm_seconds
+        self.ratio = open_sharpness_ratio
         self.snapshot: np.ndarray | None = None  # small gray float32
+        self.sharpness = 0.0  # of the snapshot, at full size
+        self.ts = 0.0
         self.calm_since: float | None = None  # set when stillness begins, None while moving
 
     def similarity(self, gray: np.ndarray, ts: float, moving: bool) -> float:
@@ -94,11 +99,13 @@ class RestingReference:
             self.calm_since = None
         elif self.calm_since is None:
             self.calm_since = ts
-        small = self._small(gray)
-        if self.snapshot is None:
-            self.snapshot = small
-        elif self.calm_since is not None and ts - self.calm_since >= self.calm_seconds:
-            self.snapshot = small  # a lasting light change is absorbed here
+        self.ts = ts
+        small, details = self._small(gray), sharpness(gray)
+        calm = self.calm_since is not None and ts - self.calm_since >= self.calm_seconds
+        if self.snapshot is None or calm:  # a lasting light change is absorbed here
+            self.snapshot, self.sharpness = small, details
+        if details > self.ratio * max(self.sharpness, 1.0):
+            return 0.0
         diff = float(np.mean(np.abs(small - self.snapshot)))
         return float(np.clip(1.0 - diff / 255.0, 0.0, 1.0))
 
@@ -117,6 +124,17 @@ class Capture:
         self.clock = clock
         self.stop = threading.Event()
         self.next_purge = 0.0
+        self.roi: Roi | None = None
+        self.reference: RestingReference | None = None
+
+    def resting(self, roi: Roi) -> RestingReference:
+        """Keep the closed door in memory when the stream drops, maybe while the door is open."""
+        stale = self.reference and self.clock() - self.reference.ts > REFERENCE_MAX_AGE
+        if self.reference is None or self.roi != roi or stale:
+            self.roi = roi
+            self.reference = RestingReference(self.s.reference_calm_seconds, self.s.open_sharpness_ratio)
+        self.reference.calm_since = None
+        return self.reference
 
     def run(self) -> None:
         retry = 1.0
@@ -173,7 +191,7 @@ class Capture:
 
     def _read(self, capture, recorder: Recorder) -> bool:
         detector, roi = MotionDetector(), load_roi(self.s.data_dir)
-        reference = RestingReference(self.s.reference_calm_seconds)
+        reference = self.resting(roi)
         interval = 1 / self.s.process_fps
         last = due = next_status = peak = 0.0
         discarded = 0
@@ -220,7 +238,7 @@ class Capture:
                 if new_roi != roi:
                     log.info("detection zone changed")
                     detector, roi = MotionDetector(), new_roi
-                    reference = RestingReference(self.s.reference_calm_seconds)
+                    reference = self.resting(roi)
         return received
 
     def housekeeping(self, connected: bool, motion: float = 0.0) -> None:

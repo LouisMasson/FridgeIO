@@ -16,7 +16,7 @@ from .storage import GROUPS, SESSION_ID, Roi, is_paused, load_roi, read_json, sa
 from .stock import Stock, StockError
 
 STATIC = Path(__file__).parent / "static"
-ASSETS = ("app.js", "style.css", "essais.js", "essais.css")
+ASSETS = ("app.js", "icons.js", "style.css", "essais.js", "essais.css")
 STALE_AFTER = 15  # seconds without a status update
 
 
