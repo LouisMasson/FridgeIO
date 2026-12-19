@@ -8,7 +8,7 @@ const VIEWS = {
   historique: ["Historique", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'],
   reglages: ["Réglages", ""],
 };
-const SOURCES = { camera: "Caméra, validé", manual: "À la main" };
+const SOURCES = { camera: "Caméra, validé", manual: "À la main", auto: "Retiré automatiquement" };
 
 let data = null;         // last answer of /api/inventory
 let trials = null;       // last answer of /api/state, for the settings screen
@@ -128,7 +128,8 @@ function queueScreen() {
   const way = (value, label) => `<button data-a="way" data-v="${value}" aria-pressed="${draft.direction === value}">${label}</button>`;
   return `<div class="shot"><figure>${p.image ? `<a href="${esc(p.image)}" target="_blank"><img src="${esc(p.image)}" alt="Image du passage"></a>` : ""}` +
     `<figcaption>${day(p.at)}, ${time(p.at)}, sûr à ${Math.round(p.confidence * 100)} %</figcaption></figure></div>` +
-    `<h2>${esc(draft.name)}</h2><p class="sub">${draft.brand ? esc(draft.brand) : "Marque non lue, touche Corriger pour l’ajouter"}, ${esc(p.group.toLowerCase())}</p>` +
+    `<h2>${esc(draft.name)}</h2><p class="sub">${draft.brand ? esc(draft.brand) : "Marque non lue, touche Corriger pour l’ajouter"}, ${esc(p.group.toLowerCase())}` +
+    `${draft.brand === p.brand && p.brand_read !== p.brand ? `<br>Marque corrigée, lu : ${p.brand_read ? esc(p.brand_read) : "rien"}` : ""}</p>` +
     `<div class="seg" role="group" aria-label="Sens">${way("in", "Entre au frigo")}${way("out", "Sort du frigo")}</div>` +
     `<div class="row"><p class="eff ${blocked ? "warn" : "sub"}">${text}</p><div class="qty">` +
     `<button class="round" data-a="count" data-v="-1" aria-label="Moins">−</button><output>${draft.quantity}</output>` +
@@ -149,6 +150,18 @@ function rows() {
     '<li><div class="t sub">Aucun produit ici. Utilise Ajouter pour en créer un.</div></li>';
 }
 
+/** Products that left: they stay in the stock until the delay is over. */
+function awayList() {
+  if (!data.away.length) return "";
+  return `<section class="away"><h3>Sortis du frigo</h3><ul>${data.away.map((p) => {
+    const key = `${p.session_id}/${p.item}`, late = p.until <= data.updated_at;
+    const sub = `${p.brand ? `${p.brand}, ` : ""}${p.quantity > 1 ? `${p.quantity} unités, ` : ""}` +
+      (late ? "retrait en cours" : `retiré à ${time(p.until)} s’il ne revient pas`);
+    return row(p.name, p.group, sub, `<div class="two"><button data-a="back" data-v="${key}"${busy ? " disabled" : ""}>Remis</button>` +
+      `<button data-a="gone" data-v="${key}"${busy ? " disabled" : ""}>Retirer</button></div>`);
+  }).join("")}</ul></section>`;
+}
+
 function fridgeScreen() {
   const all = inside(), last = data.history.find((m) => !m.undone);
   $("lead").textContent = data.reachable ? `${plural(all.length, "produit", "produits")}, ${units(all)}` +
@@ -156,7 +169,7 @@ function fridgeScreen() {
   if (!data.reachable) return nothing("Stock indisponible", "Le contenu reviendra dès que Grocy répondra.");
   const tab = (value, label) => `<button data-a="mode" data-v="${value}" aria-pressed="${mode === value}">${label}</button>`;
   const top = `<div class="top"><div class="seg" role="group" aria-label="Affichage">${tab("frigo", "Frigo")}${tab("liste", "Liste")}</div>` +
-    '<button class="go" data-a="add">Ajouter</button></div>';
+    `<button class="go" data-a="add">Ajouter</button></div>${awayList()}`;
   if (mode === "liste") {
     const chips = ["Tout", ...data.groups].map((g) => `<button data-a="group" data-v="${esc(g)}" aria-pressed="${g === group}">${esc(g)}</button>`);
     return `${top}<input id="find" type="search" placeholder="Chercher un produit ou une marque" aria-label="Chercher" value="${esc(search)}">` +
@@ -185,6 +198,16 @@ function historyScreen() {
   return `${html}</ul>`;
 }
 
+function brandList() {
+  const { model, error, proposals } = data.brands;
+  const state = error || (model ? "Vérifiées avec OpenCode Go." : "OpenCode Go n’est pas relié : seules les fautes simples sont corrigées.");
+  const list = proposals.map((p) => row(p.name, data.products.find((x) => x.id === p.id)?.group, `${p.before || "Sans marque"} → ${p.after}`,
+    `<div class="two"><button data-a="brand" data-v="${p.id}" data-d="1"${busy ? " disabled" : ""}>Corriger</button>` +
+    `<button data-a="brand" data-v="${p.id}"${busy ? " disabled" : ""}>Garder</button></div>`)).join("");
+  return `<h3>Marques</h3><p class="${error ? "warn" : "sub"}">${esc(state)}${proposals.length ? "" : " Aucune correction à proposer."}</p>` +
+    (list ? `<ul>${list}</ul>` : "") + (proposals.length > 1 ? `<p><button class="go" data-a="brands"${busy ? " disabled" : ""}>Tout corriger</button></p>` : "");
+}
+
 function settingsScreen() {
   $("lead").textContent = "Caméra et précision";
   const names = { product: "Produits", brand: "Marques", direction: "Sens" };
@@ -196,6 +219,9 @@ function settingsScreen() {
   const state = data.paused ? "En pause, rien n’est filmé" : trials && !trials.connected ? "Non connectée" : "Elle filme le frigo";
   return `<h3>Caméra</h3><div class="row"><p class="eff">${state}</p><button class="sw ${data.paused ? "go" : ""}" data-a="pause"${busy ? " disabled" : ""}>` +
     `${data.paused ? "Reprendre" : "Mettre en pause"}</button></div><h3>Précision des essais</h3>${scores}` +
+    `<h3>Produits sortis</h3><p class="sub">Un produit sorti et pas revenu est retiré du stock après ce délai. En cas de doute, il passe dans À valider.</p>` +
+    `<div class="chips wrap">${data.away_choices.map((m) => `<button data-a="delay" data-v="${m}" aria-pressed="${m === data.away_minutes}"${busy ? " disabled" : ""}>${!m ? "Jamais" : m < 60 ? `${m} min` : `${m / 60} h`}</button>`).join("")}</div>` +
+    brandList() +
     '<h3>Zone et essais</h3><p class="sub">Tracer la zone surveillée, revoir toutes les images et noter les réponses.</p><p><a class="btn" href="/essais">Ouvrir les essais</a></p>';
 }
 
@@ -314,6 +340,18 @@ const ACTIONS = {
   see: (b) => { opened = Number(b.dataset.v); drawSheet(); $("sheet").showModal(); },
   sheetstep: (b) => step(opened, Number(b.dataset.v)),
   sheetedit: () => { const p = product(opened); $("sheet").close(); $("f-g").disabled = false; openForm({ type: "product", id: p.id }, p); },
+  back: (b) => change(() => call("POST", `/api/queue/${b.dataset.v}/ignore`), "Le produit reste en stock",
+    () => change(() => call("POST", `/api/queue/${b.dataset.v}/restore`), "Le produit est de nouveau sorti")),
+  gone: (b) => {
+    const { name, brand, group: shelf, quantity } = data.away.find((p) => `${p.session_id}/${p.item}` === b.dataset.v);
+    change(() => call("POST", `/api/queue/${b.dataset.v}/accept`, { name, brand, group: shelf, quantity, direction: "out" }),
+      `${name} : retiré`, (r) => undoMove(r.booking_id));
+  },
+  delay: (b) => change(() => call("PUT", "/api/settings", { away_minutes: Number(b.dataset.v) }), "Délai enregistré"),
+  brand: (b) => change(() => call("POST", `/api/products/${b.dataset.v}/brand`, { apply: Boolean(b.dataset.d) }), b.dataset.d ? "Marque corrigée" : "Marque gardée"),
+  brands: () => change(async () => {
+    for (const p of data.brands.proposals) await call("POST", `/api/products/${p.id}/brand`, { apply: true });
+  }, "Marques corrigées"),
   undo: (b) => undoMove(Number(b.dataset.v)),
   pause: () => change(() => call("PUT", "/api/capture", { paused: !data.paused }), data.paused ? "La caméra reprend" : "Caméra en pause"),
 };

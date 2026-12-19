@@ -1,22 +1,32 @@
 """Link with Grocy: what is in the fridge, what waits for a decision, and the movements made from here.
 
 Grocy owns the products and the stock. data/stock.json only remembers the decisions and the movements
-made from this page. Nothing reaches Grocy without someone pressing a button.
+made from this page. Nothing reaches Grocy without someone pressing a button, with one exception: a product
+seen leaving that did not come back in time is removed, see `_sort` and `tick`.
 """
+import logging
 import os
+import re
 import threading
 import time
-import unicodedata
 from pathlib import Path
 
 import httpx
 
-from .storage import GROUPS, OTHER_GROUP, SESSION_ID, read_json, write_json
+from .brands import Brands
+from .storage import GROUPS, OTHER_GROUP, SESSION_ID, is_paused, norm, read_json, write_json
+
+log = logging.getLogger("fridge_vision.stock")
 
 LOST_AFTER = 15  # seconds before an unanswered movement, absent from the Grocy log, is given up
 NEVER = "2999-12-31"  # Grocy's own "does not expire"; without a date it would use today
 HISTORY = 50
 KEPT_MOVES = 1000
+AWAY_CHOICES = (0, 30, 60, 120, 240)  # minutes before a product that left is removed; 0 = never alone
+AWAY_DEFAULT = 120
+AUTO_CONFIDENCE = 0.85  # below, a passage always waits for someone
+BLIND_SECONDS = 60      # a longer cut of the camera can hide a return
+SILENT_SECONDS = 300    # so can a longer stop of this service
 
 
 class StockError(Exception):
@@ -33,12 +43,6 @@ class Refused(StockError):
 
 class Lost(StockError):
     """No usable answer: the request may or may not have been applied."""
-
-
-def norm(text: str) -> str:
-    """Comparison form: no case, no accents, no extra spaces."""
-    text = unicodedata.normalize("NFKD", text)
-    return " ".join("".join(c for c in text if not unicodedata.combining(c)).casefold().split())
 
 
 def grocy_name(name: str, brand: str) -> str:
@@ -150,9 +154,37 @@ def find(products: list[dict], name: str, brand: str) -> dict | None:
     return next((p for p in products if norm(p["full_name"]) == full), None)
 
 
+def words(text: str) -> set[str]:
+    return {w.rstrip("s") for w in re.findall(r"[a-z0-9]+", norm(text)) if len(w) > 2}
+
+
+def recognise(products: list[dict], item: dict, brand: str, coming_back: bool = False) -> dict | None:
+    """The product of the stock seen in a passage, or None as soon as there is a doubt.
+
+    The camera rarely words a product twice the same way: "skyr" then "Skyr Nature". With the same brand, one
+    common word is enough if a single product has it. Without a brand, the names must be the same, except for
+    a product coming back: a wrong guess then only keeps it in the stock.
+    """
+    full = f"{item['product']} {item['variant']}".strip()
+    if exact := find(products, item["product"], brand) or find(products, full, brand):
+        return exact
+    if not brand and not coming_back:
+        return None
+
+    def compatible(other: str) -> bool:
+        return norm(other) == norm(brand) or coming_back and not (other and brand)
+
+    ranked = sorted(((len(words(p["name"]) & words(full)), p["id"], p) for p in products
+                     if compatible(p["brand"]) and words(p["name"]) & words(item["product"])), reverse=True)
+    if not ranked or len(ranked) > 1 and ranked[0][0] == ranked[1][0]:
+        return None
+    return ranked[0][2]
+
+
 class Stock:
-    def __init__(self, data_dir: Path, grocy: Grocy | None, clock=time.time):
+    def __init__(self, data_dir: Path, grocy: Grocy | None, clock=time.time, brands: Brands | None = None):
         self.data_dir, self.grocy, self.clock = data_dir, grocy, clock
+        self.brands = brands or Brands(data_dir, None, clock)
         self.path = data_dir / "stock.json"
         self.lock = threading.Lock()  # the page runs in one process: one change at a time
         if grocy and not self.path.is_file():
@@ -162,13 +194,15 @@ class Stock:
     @classmethod
     def from_env(cls, data_dir: Path, env=os.environ) -> "Stock":
         url, key = env.get("GROCY_URL", "").strip(), env.get("GROCY_API_KEY", "").strip()
-        return cls(data_dir, Grocy(url, key) if url and key else None)
+        return cls(data_dir, Grocy(url, key) if url and key else None, brands=Brands.from_env(data_dir, env))
 
     # --- reading ---
 
     def inventory(self) -> dict:
         result = {"configured": self.grocy is not None, "reachable": False, "updated_at": self.clock(),
-                  "groups": list(GROUPS), "products": [], "queue": [], "history": []}
+                  "groups": list(GROUPS), "products": [], "queue": [], "away": [], "history": [],
+                  "away_minutes": self.away_minutes(), "away_choices": AWAY_CHOICES,
+                  "brands": {"model": self.brands.decider is not None, "error": self.brands.error, "proposals": []}}
         if not self.grocy:
             return result
         try:
@@ -182,14 +216,55 @@ class Stock:
         by_id = {p["id"]: p for p in products}
         result["groups"] += sorted({p["group"] for p in products} - set(GROUPS))
         result["products"] = [{k: p[k] for k in ("id", "name", "brand", "group", "amount")} for p in products]
-        result["queue"] = self._queue(ledger, products)
+        result["queue"], away, _ = self._sort(ledger, products)
+        result["away"] = [{k: v for k, v in entry.items() if k != "key"} for entry in away]
+        result["brands"]["proposals"] = self._proposals(products)
         for move in ledger["moves"][:HISTORY]:
             known = by_id.get(move["product_id"], move)  # a product renamed since keeps one name everywhere
             result["history"].append({"name": known["name"], "brand": known["brand"],
                                       **{k: move[k] for k in ("id", "at", "delta", "source", "undone")}})
         return result
 
-    def _queue(self, ledger: dict, products: list[dict]) -> list[dict]:
+    def away_minutes(self) -> int:
+        minutes = (read_json(self.data_dir / "settings.json") or {}).get("away_minutes")
+        return minutes if minutes in AWAY_CHOICES else AWAY_DEFAULT
+
+    def _proposals(self, products: list[dict]) -> list[dict]:
+        found = []
+        for p in products:
+            right = self.brands.clean(p["name"], p["brand"])
+            if p["amount"] > 0 and right and right != p["brand"]:
+                found.append({"id": p["id"], "name": p["name"], "before": p["brand"], "after": right})
+        return found
+
+    def _sort(self, ledger: dict, products: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
+        """Split the passages without a decision: those waiting for someone, the products that left and may
+        come back, and the keys of those that did come back."""
+        queue, away, back = [], [], []
+        minutes = self.away_minutes()
+        for p in self._waiting(ledger, products):
+            key, sure = f"{p['session_id']}/{p['item']}", p["confidence"] >= AUTO_CONFIDENCE
+            if not minutes or not sure or not products:
+                queue.append(p)
+                continue
+            # Seen again: it came back. Even if the model says "out": it cannot leave twice.
+            seen = recognise([e["known"] for e in away if e["at"] < p["at"]], p, p["brand"], coming_back=True)
+            entry = next((e for e in away if seen and e["product_id"] == seen["id"]), None)
+            if entry and (p["direction"] != "out" or entry["quantity"] >= seen["amount"]):
+                away.remove(entry)
+                back += [entry["key"], key]
+                continue
+            known = recognise([x for x in products if x["amount"] > 0], p, p["brand"])
+            if p["direction"] != "out" or not known or entry or p["quantity"] > known["amount"] \
+                    or key in ledger.get("asked", []):
+                queue.append(p)
+                continue
+            away.append({"key": key, "known": known, "product_id": known["id"], "name": known["name"],
+                         "brand": known["brand"], "group": known["group"], "until": p["at"] + minutes * 60,
+                         **{k: p[k] for k in ("session_id", "item", "at", "quantity", "image")}})
+        return queue, [{k: v for k, v in e.items() if k != "known"} for e in away], back
+
+    def _waiting(self, ledger: dict, products: list[dict]) -> list[dict]:
         root, queue = self.data_dir / "sessions", []
         for path in sorted(root.iterdir()) if root.is_dir() else []:
             session = read_json(path / "session.json") if SESSION_ID.match(path.name) else None
@@ -199,10 +274,15 @@ class Stock:
             for index, item in enumerate(self._items(ledger, path.name)):
                 if f"{path.name}/{index}" in ledger["decisions"]:
                     continue
-                known = find(products, item["product"], item["brand"])
+                brand = self.brands.clean(item["product"], item["brand"]) or item["brand"]
+                known = find(products, item["product"], brand)
+                if item["direction"] == "out" and not known:
+                    if known := recognise([p for p in products if p["amount"] > 0], item, brand):
+                        item = {**item, "product": known["name"], "variant": ""}
                 frame = min(item["evidence_frame"], len(files) - 1)
                 queue.append({
-                    **{k: item[k] for k in ("product", "brand", "variant", "quantity", "direction", "confidence")},
+                    **{k: item[k] for k in ("product", "variant", "quantity", "direction", "confidence")},
+                    "brand": brand, "brand_read": item["brand"],
                     "session_id": path.name, "item": index, "at": session["started_at"],
                     "image": f"/sessions/{path.name}/{files[frame]}" if files else None,
                     "group": known["group"] if known else item.get("group", OTHER_GROUP),
@@ -223,8 +303,8 @@ class Stock:
         with self.lock:
             ledger, key = self._open(session_id, item)
             decision = ledger["decisions"].get(key)
-            if decision == "ignored":
-                raise StockError(409, "Ce passage a été ignoré.")
+            if isinstance(decision, str):
+                raise StockError(409, "Ce passage a été ignoré." if decision == "ignored" else "Ce produit est revenu.")
             if decision is not None:
                 return decision  # pressed twice: counted once
             products = self.grocy.products()
@@ -232,6 +312,7 @@ class Stock:
             if direction == "out" and not product:
                 raise StockError(409, "Ce produit n’est pas dans le stock.")
             product = self._ensure(product, name, brand, group)
+            self.brands.learn(self._items(ledger, session_id)[item]["brand"], brand)
             return self._move(ledger, product, quantity if direction == "in" else -quantity, "camera", passage=key)
 
     def ignore(self, session_id: str, item: int) -> None:
@@ -268,6 +349,16 @@ class Stock:
             self.grocy.call("PUT", f"objects/products/{product_id}", body)
             if brand != product["brand"]:
                 self.grocy.set_brand(product_id, brand)
+                self.brands.learn(product["brand"], brand)
+
+    def set_brand(self, product_id: int, apply: bool) -> None:
+        """Answer to a suggestion: use it, or keep the brand as it is."""
+        product = self._product(self.grocy.products() if self.grocy else [], product_id)
+        right = self.brands.clean(product["name"], product["brand"])
+        if not apply:
+            self.brands.keep(product["name"], product["brand"])
+        elif right:
+            self.edit(product_id, product["name"], right, product["group"])
 
     def move(self, product_id: int, delta: int) -> int:
         with self.lock:
@@ -285,6 +376,55 @@ class Stock:
             if not move["undone"]:
                 product = self._product(self.grocy.products(), move["product_id"])
                 self._move(ledger, product, -move["delta"], "manual", undoes=move_id)
+
+    # --- alone, in the background ---
+
+    def tick(self) -> None:
+        """Settle the products that left: back in the fridge, or gone for good."""
+        if not self.grocy:
+            return
+        blind = self._watch()
+        with self.lock:
+            ledger = self._ready()
+            products = self.grocy.products()
+            _, away, back = self._sort(ledger, products)
+            for key in back:
+                self._decide(ledger, key, "returned")
+            if back:
+                self._save(ledger)
+            for entry in [e for e in away if e["until"] <= self.clock()]:
+                if blind >= entry["at"] or self._unread_since(entry["at"]):
+                    ledger["asked"] = [*ledger.get("asked", []), entry["key"]][-200:]
+                    self._save(ledger)
+                    continue
+                product = self._product(self.grocy.products(), entry["product_id"])
+                self._move(ledger, product, -entry["quantity"], "auto", passage=entry["key"])
+                log.info("product %d removed, not seen back", entry["product_id"])
+        queue = self._waiting(ledger, products)
+        self.brands.ask([(p["product"], p["brand_read"], p["group"]) for p in queue]
+                        + [(p["name"], p["brand"], p["group"]) for p in products if p["amount"] > 0])
+
+    def _watch(self) -> float:
+        """Last time a return could have been missed: camera paused or cut, or this service stopped."""
+        path, now = self.data_dir / "watch.json", self.clock()
+        watch = read_json(path) or {"tick": 0, "blind": now, "down": None}
+        status = read_json(self.data_dir / "status.json") or {}
+        seeing = status.get("connected") and now - status.get("updated_at", 0) < BLIND_SECONDS
+        watch["down"] = None if seeing else watch["down"] or now
+        if is_paused(self.data_dir) or now - watch["tick"] > SILENT_SECONDS \
+                or watch["down"] and now - watch["down"] >= BLIND_SECONDS:
+            watch["blind"] = now
+        write_json(path, {**watch, "tick": now})
+        return watch["blind"]
+
+    def _unread_since(self, at: float) -> bool:
+        """Is there a later opening that the model could not read?"""
+        root = self.data_dir / "sessions"
+        for path in root.iterdir() if root.is_dir() else []:
+            session = read_json(path / "session.json") if SESSION_ID.match(path.name) else None
+            if session and session["started_at"] > at and "items" not in (read_json(path / "vision.json") or {}):
+                return True
+        return False
 
     # --- internals, called with the lock held ---
 
@@ -386,5 +526,8 @@ class Stock:
             for original in ledger["moves"]:
                 if original["id"] == move["undoes"]:
                     original["undone"] = True
-                    ledger["decisions"].pop(original["passage"], None)  # back in the queue
+                    if original["source"] == "auto":
+                        self._decide(ledger, original["passage"], "ignored")  # it never left for good
+                    else:
+                        ledger["decisions"].pop(original["passage"], None)  # back in the queue
         self._save(ledger)

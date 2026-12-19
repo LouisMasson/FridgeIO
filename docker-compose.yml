@@ -52,6 +52,8 @@ services:
       WEB_PASSWORD: ${WEB_PASSWORD:-}  # without it the page only answers 503
       GROCY_URL: ${GROCY_URL:-}  # both are needed to link Grocy; only this service gets the key
       GROCY_API_KEY: ${GROCY_API_KEY:-}
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}  # without it brands are only compared with the built-in list
+      OPENCODE_DECISION_MODEL: ${OPENCODE_DECISION_MODEL:-}
     ports: ["${BIND_ADDRESS:-127.0.0.1}:8100:8000"]  # localhost by default; set BIND_ADDRESS to the server's tailnet address for remote access
     mem_limit: 256m
 

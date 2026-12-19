@@ -7,6 +7,8 @@ La page d'accueil montre le frigo. Le tracé de la zone et les essais sont dans 
 - **À valider** : chaque passage vu par la caméra, avec sa photo. Vérifier le sens et la quantité, puis **Valider**. **Corriger** change le nom, la marque, la quantité ou le groupe. **Ignorer** l'écarte sans toucher au stock.
 - **Mon frigo** : le contenu par groupe, avec marques et quantités. Toucher un produit pour changer sa quantité ou sa fiche. **Ajouter** sert au premier inventaire et aux oublis.
 - **Historique** : chaque mouvement fait ici peut être annulé. Un passage annulé revient dans la file. Les changements faits directement dans Grocy n'y figurent pas.
+- **Sortis du frigo** (en haut de Mon frigo) : les produits sortis et pas encore revenus. **Remis** les garde en stock, **Retirer** les enlève tout de suite. Sans réponse, ils sont retirés à l'heure indiquée, et l'Historique permet d'annuler. Si on sort un lot et qu'on en remet une partie, tout est considéré comme revenu.
+- **Réglages** : délai avant retrait (ou « Jamais ») et corrections de marques proposées.
 - **Réglages** : mettre la caméra en pause. Rien n'est alors lu ni gardé, même après un redémarrage.
 
 Un produit déjà connu garde son groupe : le changer depuis sa fiche.

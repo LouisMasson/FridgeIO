@@ -17,7 +17,7 @@ Caméra RTSP ──► go2rtc ──► capture ─────────► 1
 - Reconnaissance du produit, de la marque, de la variante et du sens par Gemini, avec deux modèles de secours.
 - Page web protégée par mot de passe : tracé de la zone, photos, réponses de Gemini, boutons « Juste / Faux » et scores.
 - Page du frigo, pensée pour le téléphone : passages à valider, contenu par groupe avec marques et quantités, historique annulable.
-- Stock tenu dans Grocy : rien n'y est écrit sans une validation humaine.
+- Stock tenu dans Grocy : les entrées attendent une validation humaine ; un produit sorti et pas revenu est retiré après un délai, et cela s'annule.
 - Aucune image envoyée à Google tant qu'aucune clé n'est fournie, et effacement automatique des images.
 
 ## Documentation
@@ -49,7 +49,7 @@ uv sync
 uv run pytest -q
 ```
 
-Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `stock.py` (Grocy), `web.py` et `static/` (pages), `eval.py` (scores).
+Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `stock.py` (Grocy), `brands.py` (marques), `web.py` et `static/` (pages), `eval.py` (scores).
 
 ## Licence
 
