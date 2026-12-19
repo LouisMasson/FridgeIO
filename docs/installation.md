@@ -29,6 +29,8 @@ Copier `.env.example` en `.env`, ou saisir les valeurs dans l'outil de déploiem
 | `GEMINI_MODEL` | non | Modèle principal, `gemini-3.5-flash-lite` par défaut |
 | `GROCY_URL` | non | Adresse de Grocy vue du serveur, par exemple `http://ADRESSE_TAILSCALE:8101` |
 | `GROCY_API_KEY` | non | Clé de Grocy. Sans l'adresse et la clé, la page ne touche à aucun stock. |
+| `OPENCODE_API_KEY` | non | Clé d'un abonnement OpenCode Go, pour corriger les marques. Sans elle, seules les fautes simples le sont. |
+| `OPENCODE_DECISION_MODEL` | non | Modèle de décision, `jev-1.16` par défaut |
 | `MAX_ANALYSES_PER_DAY` | non | Plafond quotidien, 100 par défaut |
 | `MOTION_THRESHOLD` | non | Part de la zone qui doit bouger, 0.04 par défaut |
 | `MIN_PEAK_MOTION` | non | Pic de mouvement minimal pour garder une ouverture, 0.3 par défaut. En dessous, le déclenchement est ignoré. |

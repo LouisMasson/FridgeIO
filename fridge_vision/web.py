@@ -1,6 +1,8 @@
 """Pages: the fridge (/), and the trials page (/essais) to draw the zone and rate each opening."""
+import logging
 import os
 import secrets
+import threading
 import time
 from pathlib import Path
 from typing import Annotated, Literal
@@ -13,10 +15,11 @@ from pydantic import AfterValidator, BaseModel, Field
 
 from .eval import GOALS, VERDICTS, evaluate, rate
 from .storage import GROUPS, SESSION_ID, Roi, is_paused, load_roi, read_json, save_roi, write_json
-from .stock import Stock, StockError
+from .stock import AWAY_CHOICES, Stock, StockError
 
 STATIC = Path(__file__).parent / "static"
 ASSETS = ("app.js", "icons.js", "style.css", "essais.js", "essais.css")
+TICK_SECONDS = 20  # between two looks at the products that left
 STALE_AFTER = 15  # seconds without a status update
 
 
@@ -57,6 +60,14 @@ class Move(BaseModel):
 
 class CaptureState(BaseModel):
     paused: bool
+
+
+class Preferences(BaseModel):
+    away_minutes: Literal[AWAY_CHOICES]
+
+
+class Suggestion(BaseModel):
+    apply: bool
 
 
 class Label(BaseModel):
@@ -231,7 +242,29 @@ def create_app(data_dir: Path, password: str, stock: Stock | None = None) -> Fas
         write_json(data_dir / "capture.json", {"paused": body.paused})
         return {"ok": True}
 
+    @app.put("/api/settings")
+    def set_preferences(body: Preferences):
+        write_json(data_dir / "settings.json", body.model_dump())
+        return {"ok": True}
+
+    @app.post("/api/products/{product_id}/brand")
+    def suggestion(product_id: int, body: Suggestion):
+        stock.set_brand(product_id, body.apply)
+        return {"ok": True}
+
     return app
+
+
+def keep_stock(stock: Stock) -> None:
+    """Background loop of the page: it must survive anything, and log no detail."""
+    while True:
+        try:
+            stock.tick()
+        except StockError as error:
+            logging.getLogger("fridge_vision.stock").warning("%s", error.message)
+        except Exception as error:
+            logging.getLogger("fridge_vision.stock").error("background check failed: %s", type(error).__name__)
+        time.sleep(TICK_SECONDS)
 
 
 def app() -> FastAPI:
@@ -246,4 +279,8 @@ def app() -> FastAPI:
 
         return locked
     data_dir = Path(os.environ.get("DATA_DIR", "data"))
-    return create_app(data_dir, password, Stock.from_env(data_dir))
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    stock = Stock.from_env(data_dir)
+    threading.Thread(target=keep_stock, args=(stock,), daemon=True).start()
+    return create_app(data_dir, password, stock)

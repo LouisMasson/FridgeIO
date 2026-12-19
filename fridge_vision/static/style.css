@@ -67,3 +67,4 @@ button:disabled{opacity:.45;cursor:default}
 .alert{margin:16px 0 0;padding:12px 14px;border-radius:14px;background:var(--soft)}.alert b{display:block}
 a.btn{display:inline-block;min-height:44px;border-radius:14px;background:var(--soft);color:inherit;padding:10px 16px;font-weight:600;text-decoration:none}
 #sheet .row>svg{width:84px;height:84px;flex:none}#sheet h2{margin:0}#sheet .acts{margin:0}#sheet .go{grid-column:auto;min-height:44px;font-size:16px}
+.away{margin-bottom:14px}.two{display:flex;flex-direction:column;gap:6px;flex:none}.two button{min-height:44px}.chips.wrap{flex-wrap:wrap}

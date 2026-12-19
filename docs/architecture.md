@@ -45,6 +45,8 @@ Les services ne communiquent que par des fichiers dans un volume partagé : `roi
 - **Correspondance.** Nom et marque sont comparés sans casse, accents ni espaces en trop. Pas de rapprochement flou : en cas d'écart, on corrige à la main.
 - **Pas de double compte.** Un passage ne peut être validé qu'une fois. Si la réponse de Grocy se perd, son journal est relu pour savoir si le mouvement a eu lieu avant d'en permettre un autre.
 - **Annuler** crée le mouvement inverse. L'annulation propre à Grocy supprime le lot entier, et Grocy fusionne les ajouts identiques du même jour : elle pourrait retirer plus que prévu.
+- **Produit sorti.** Un produit du stock vu en train de sortir n'est retiré qu'après un délai (2 h par défaut, réglable). S'il est revu avant, le stock ne change pas. Le retrait automatique n'a lieu que si la confiance est d'au moins 0,85, si un seul produit du stock correspond, si la caméra a fonctionné tout du long et si toutes les ouvertures suivantes ont été analysées. Sinon, le passage attend une validation.
+- **Marques.** Une marque lue est comparée aux corrections déjà faites, puis à une liste de marques (`brands.py`), puis soumise à un modèle de décision d'OpenCode Go, qui choisit dans cette liste. Le stock existant n'est corrigé qu'après accord sur la page.
 - **Péremption.** Non suivie : les produits sont créés sans date limite.
 - **Passages concernés.** Seulement ceux qui suivent la mise en service du lien, pas les anciens essais.
 
