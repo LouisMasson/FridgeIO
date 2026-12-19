@@ -4,7 +4,7 @@ data/roi.json                      {"x","y","w","h"} as fractions of the image (
 data/latest.jpg                    recent full frame, used to draw the zone
 data/capture.json                  {"paused": bool}
 data/stock.json                    decisions and movements made from the page, see stock.py
-data/settings.json                 {"away_minutes": int}
+data/settings.json                 {"away_minutes": int, "auto_add": bool}
 data/brands.json                   brands corrected by hand or by the model, see brands.py
 data/watch.json                    when the camera last could not see, see stock.py
 data/status.json                   {"connected": bool, "updated_at": epoch, "motion": float}

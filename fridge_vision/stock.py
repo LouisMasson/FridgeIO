@@ -1,8 +1,9 @@
 """Link with Grocy: what is in the fridge, what waits for a decision, and the movements made from here.
 
 Grocy owns the products and the stock. data/stock.json only remembers the decisions and the movements
-made from this page. Nothing reaches Grocy without someone pressing a button, with one exception: a product
-seen leaving that did not come back in time is removed, see `_sort` and `tick`.
+made from this page. Nothing reaches Grocy without someone pressing a button, with two exceptions: a product
+seen leaving that did not come back in time is removed, see `_sort`; a new product of a known brand is added,
+see `_new`.
 """
 import logging
 import os
@@ -25,6 +26,8 @@ KEPT_MOVES = 1000
 AWAY_CHOICES = (0, 30, 60, 120, 240)  # minutes before a product that left is removed; 0 = never alone
 AWAY_DEFAULT = 120
 AUTO_CONFIDENCE = 0.85  # below, a passage always waits for someone
+ADD_AFTER = 60          # seconds before a new product is added alone: the next openings may show it better
+SAME_PRODUCT = 600      # two readings this close, same kind but another brand: one of them is probably wrong
 BLIND_SECONDS = 60      # a longer cut of the camera can hide a return
 SILENT_SECONDS = 300    # so can a longer stop of this service
 
@@ -201,7 +204,7 @@ class Stock:
     def inventory(self) -> dict:
         result = {"configured": self.grocy is not None, "reachable": False, "updated_at": self.clock(),
                   "groups": list(GROUPS), "products": [], "queue": [], "away": [], "history": [],
-                  "away_minutes": self.away_minutes(), "away_choices": AWAY_CHOICES,
+                  "away_minutes": self.away_minutes(), "away_choices": AWAY_CHOICES, "auto_add": self.auto_add(),
                   "brands": {"model": self.brands.decider is not None, "error": self.brands.error, "proposals": []}}
         if not self.grocy:
             return result
@@ -228,6 +231,9 @@ class Stock:
     def away_minutes(self) -> int:
         minutes = (read_json(self.data_dir / "settings.json") or {}).get("away_minutes")
         return minutes if minutes in AWAY_CHOICES else AWAY_DEFAULT
+
+    def auto_add(self) -> bool:
+        return (read_json(self.data_dir / "settings.json") or {}).get("auto_add") is not False
 
     def _proposals(self, products: list[dict]) -> list[dict]:
         found = []
@@ -328,6 +334,7 @@ class Stock:
             ledger, key = self._open(session_id, item)
             if ledger["decisions"].get(key) == "ignored":
                 del ledger["decisions"][key]
+                self._ask(ledger, key)
                 self._save(ledger)
 
     # --- by hand ---
@@ -380,7 +387,7 @@ class Stock:
     # --- alone, in the background ---
 
     def tick(self) -> None:
-        """Settle the products that left: back in the fridge, or gone for good."""
+        """Settle the products that left, back in the fridge or gone for good, and add the new ones."""
         if not self.grocy:
             return
         blind = self._watch()
@@ -394,15 +401,54 @@ class Stock:
                 self._save(ledger)
             for entry in [e for e in away if e["until"] <= self.clock()]:
                 if blind >= entry["at"] or self._unread_since(entry["at"]):
-                    ledger["asked"] = [*ledger.get("asked", []), entry["key"]][-200:]
+                    self._ask(ledger, entry["key"])
                     self._save(ledger)
                     continue
                 product = self._product(self.grocy.products(), entry["product_id"])
                 self._move(ledger, product, -entry["quantity"], "auto", passage=entry["key"])
                 log.info("product %d removed, not seen back", entry["product_id"])
+            products = self._add_new(ledger)
         queue = self._waiting(ledger, products)
         self.brands.ask([(p["product"], p["brand_read"], p["group"]) for p in queue]
                         + [(p["name"], p["brand"], p["group"]) for p in products if p["amount"] > 0])
+
+    def _add_new(self, ledger: dict) -> list[dict]:
+        products = self.grocy.products()
+        if not self.auto_add():
+            return products
+        for p in self._sort(ledger, products)[0]:
+            if not self._new(ledger, products, p):
+                continue
+            name = f"{p['product']} {p['variant']}".strip()
+            # Bought again: it keeps the name it had in Grocy.
+            product = recognise(products, p, p["brand"]) or find(products, name, p["brand"])
+            product = self._ensure(product, name, p["brand"], p["group"])
+            self._move(ledger, product, p["quantity"], "auto", passage=f"{p['session_id']}/{p['item']}")
+            log.info("product %d added", product["id"])
+            products = self.grocy.products()
+        return products
+
+    def _new(self, ledger: dict, products: list[dict], p: dict) -> bool:
+        """Is this passage clearly a product that was not in the fridge? Any doubt waits for someone."""
+        if p["direction"] != "in" or p["confidence"] < AUTO_CONFIDENCE or not self.brands.known(p["brand"]) \
+                or f"{p['session_id']}/{p['item']}" in ledger.get("asked", []) or self.clock() - p["at"] < ADD_AFTER:
+            return False
+        kind, brand = words(p["product"]), norm(p["brand"])
+        # Already there: bought again, or only put back. The camera cannot tell.
+        if not kind or any(x["amount"] > 0 and norm(x["brand"]) in ("", brand) and kind & words(x["name"])
+                           for x in products):
+            return False
+        for path in (self.data_dir / "sessions").iterdir():
+            session = read_json(path / "session.json") if SESSION_ID.match(path.name) else None
+            if not session or abs(session["started_at"] - p["at"]) > SAME_PRODUCT:
+                continue
+            if path.name not in ledger["items"] and "items" not in (read_json(path / "vision.json") or {}):
+                return False  # not read yet, or never
+            for item in self._items(ledger, path.name):
+                other = norm(self.brands.clean(item["product"], item["brand"]) or item["brand"])
+                if other and other != brand and kind & words(item["product"]):
+                    return False
+        return True
 
     def _watch(self) -> float:
         """Last time a return could have been missed: camera paused or cut, or this service stopped."""
@@ -449,6 +495,10 @@ class Stock:
         if not SESSION_ID.match(session_id) or not 0 <= item < len(self._items(ledger, session_id)):
             raise StockError(404, "Passage introuvable.")
         return ledger, f"{session_id}/{item}"
+
+    def _ask(self, ledger: dict, key: str) -> None:
+        """From now on this passage only moves the stock if someone says so."""
+        ledger["asked"] = [*ledger.get("asked", []), key][-200:]
 
     def _decide(self, ledger: dict, key: str, decision) -> None:
         session_id = key.split("/")[0]
@@ -527,7 +577,9 @@ class Stock:
                 if original["id"] == move["undoes"]:
                     original["undone"] = True
                     if original["source"] == "auto":
-                        self._decide(ledger, original["passage"], "ignored")  # it never left for good
+                        self._decide(ledger, original["passage"], "ignored")  # it never left, or never came in
                     else:
                         ledger["decisions"].pop(original["passage"], None)  # back in the queue
+                        if original["delta"] > 0:
+                            self._ask(ledger, original["passage"])
         self._save(ledger)
