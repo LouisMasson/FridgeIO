@@ -5,7 +5,7 @@
 > **Statut : preuve de concept.** La capture et la reconnaissance fonctionnent et ont été mesurées sur un banc d'essai, hors cuisine. Les essais devant un vrai frigo et l'écriture dans le stock restent à faire. Voir [les résultats](docs/resultats.md).
 
 ```
-Caméra RTSP ──► go2rtc ──► capture ──────────► 8 images ──► Gemini ──────────────► page de vérification
+Caméra RTSP ──► go2rtc ──► capture ─────────► 16 images ──► Gemini ──────────────► page de vérification
 (maison)        (relais)   (mouvement dans      par          (produit, marque,       └─► Grocy (à venir)
                             une zone tracée)    ouverture     variante, sens)
 ```
@@ -13,7 +13,7 @@ Caméra RTSP ──► go2rtc ──► capture ──────────�
 ## Ce qui marche aujourd'hui
 
 - Détection d'une ouverture par mouvement dans une zone tracée sur l'image.
-- Sélection de 8 images nettes, réparties sur toute l'ouverture.
+- Sélection de 16 images nettes au plus, surtout pendant le mouvement, avec la scène avant et après.
 - Reconnaissance du produit, de la marque, de la variante et du sens par Gemini, avec deux modèles de secours.
 - Page web protégée par mot de passe : tracé de la zone, photos, réponses de Gemini, boutons « Juste / Faux » et scores.
 - Aucune image envoyée à Google tant qu'aucune clé n'est fournie, et effacement automatique des images.

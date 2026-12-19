@@ -11,12 +11,12 @@ Une zone serrée limite les déclenchements inutiles. Éviter d'y inclure une fe
 ## 2. Faire les essais
 
 - Un seul produit à la fois, étiquette tournée vers la caméra pendant 2 à 3 secondes.
-- Laisser ensuite la zone immobile au moins 5 secondes, pour que l'ouverture se termine.
+- Refermer ensuite la porte : l'ouverture se termine quand la zone revient à l'état porte fermée, ou après la durée maximale par sécurité.
 - Varier les produits : bouteilles, boîtes, sachets, pots, produits sans marque.
 
 ## 3. Juger les réponses
 
-Sous chaque ouverture apparaissent les 8 images retenues et la réponse de Gemini.
+Sous chaque ouverture apparaissent les images retenues (16 au plus) et la réponse de Gemini.
 
 | Question | Boutons | Effet sur les scores |
 |---|---|---|

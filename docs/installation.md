@@ -29,6 +29,13 @@ Copier `.env.example` en `.env`, ou saisir les valeurs dans l'outil de déploiem
 | `GEMINI_MODEL` | non | Modèle principal, `gemini-3.5-flash-lite` par défaut |
 | `MAX_ANALYSES_PER_DAY` | non | Plafond quotidien, 100 par défaut |
 | `MOTION_THRESHOLD` | non | Part de la zone qui doit bouger, 0.04 par défaut |
+| `MIN_PEAK_MOTION` | non | Pic de mouvement minimal pour garder une ouverture, 0.3 par défaut. En dessous, le déclenchement est ignoré. |
+| `MAX_SESSION_SECONDS` | non | Durée maximale d'une ouverture (filet de sécurité), 30 s par défaut |
+| `MAX_FRAMES` | non | Images gardées au plus par ouverture, 16 par défaut |
+| `ACTION_FPS` | non | Images candidates par seconde pendant une ouverture, 2 par défaut |
+| `REST_THRESHOLD` | non | Ressemblance à l'image de repos au-dessus de laquelle la porte est « fermée », 0.97 par défaut |
+| `REST_CONFIRM_SECONDS` | non | Durée de « porte fermée » pour clore une ouverture, 1.5 s par défaut |
+| `REFERENCE_CALM_SECONDS` | non | Calme avant rafraîchissement de l'image de repos, 30 s par défaut |
 | `RETENTION_DAYS`, `MAX_STORAGE_MB` | non | Conservation des images, 14 jours et 2000 Mo par défaut |
 
 **Deux pièges :**
