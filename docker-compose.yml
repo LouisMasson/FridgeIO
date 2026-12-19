@@ -42,7 +42,7 @@ services:
     command: ["uvicorn", "fridge_vision.web:app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
     environment:
       WEB_PASSWORD: ${WEB_PASSWORD:-}  # without it the page only answers 503
-    ports: ["100.81.164.47:8100:8000"]  # tailnet address only
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:8100:8000"]  # localhost by default; set BIND_ADDRESS to the server's tailnet address for remote access
     mem_limit: 256m
 
   vision:

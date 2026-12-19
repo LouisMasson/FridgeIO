@@ -36,7 +36,7 @@ cp .env.example .env   # puis remplir l'adresse RTSP et le mot de passe de la pa
 docker compose up -d --build
 ```
 
-Avant de lancer, adapter l'adresse d'écoute de la page dans `docker-compose.yml`. Détails dans le [guide d'installation](docs/installation.md).
+La page écoute par défaut sur `127.0.0.1` (accès local seulement). Pour un accès distant — par exemple par Tailscale — définir `BIND_ADDRESS` avec l'adresse du serveur. Détails dans le [guide d'installation](docs/installation.md).
 
 ## Développement
 
@@ -48,3 +48,7 @@ uv run pytest -q
 ```
 
 Le code vit dans `fridge_vision/` : `capture.py` et `session.py` (flux, détection, tri), `vision.py` (Gemini), `web.py` et `static/` (page), `eval.py` (scores).
+
+## Licence
+
+[MIT](LICENSE). Pour contribuer, voir [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -10,7 +10,7 @@ services:
       GROCY_CULTURE: fr
       GROCY_CURRENCY: EUR
     volumes: ["grocy-config:/config"]
-    ports: ["100.81.164.47:8101:80"]  # tailnet address only
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:8101:80"]  # localhost by default; set BIND_ADDRESS to the server's tailnet address for remote access
     mem_limit: 256m
     logging:
       driver: json-file
