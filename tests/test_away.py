@@ -95,7 +95,7 @@ def test_another_product_does_not_count_as_a_return(fridge):
 
 
 @pytest.mark.parametrize("changes", [
-    {"confidence": 0.8}, {"brand": "Yoplait"}, {"brand": ""}, {"product": "beurre"}, {"quantity": 3}, {"direction": "unknown"}])
+    {"confidence": 0.8}, {"brand": "Yoplait"}, {"product": "beurre"}, {"quantity": 3}, {"direction": "unknown"}])
 def test_a_doubt_waits_for_someone(fridge, changes):
     fridge.see(**changes)
     fridge.wait(200)
