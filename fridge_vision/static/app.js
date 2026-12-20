@@ -185,12 +185,18 @@ function fridgeScreen() {
 
 function historyScreen() {
   $("lead").textContent = "Chaque mouvement peut être annulé";
-  if (!data.history.length) return nothing("Aucun mouvement", "Les entrées et sorties validées ici apparaîtront sur cet écran.");
+  const all = [...data.history, ...data.filed].sort((a, b) => b.at - a.at);
+  if (!all.length) return nothing("Aucun mouvement", "Les entrées et sorties validées ici apparaîtront sur cet écran.");
   let shown = null, html = "";
-  for (const m of data.history) {
+  for (const m of all) {
     if (day(m.at) !== shown) {
       html += `${shown ? "</ul>" : ""}<h3>${day(m.at)}</h3><ul>`;
       shown = day(m.at);
+    }
+    if (m.session_id) {
+      html += row(`${m.product} ${m.variant}`.trim(), m.group, `Vu sortir à ${time(m.at)}, sans marque : stock inchangé`,
+        `<button data-a="resume" data-v="${m.session_id}/${m.item}"${busy ? " disabled" : ""}>Reprendre</button>`);
+      continue;
     }
     const sub = `${m.brand ? `${m.brand}, ` : ""}${m.delta > 0 ? "+" : "−"}${Math.abs(m.delta)}, ${time(m.at)}, ${source(m)}`;
     html += row(m.name, data.products.find((p) => same(p, m))?.group, sub, m.undone ? '<span class="sub">Annulé</span>'
@@ -345,6 +351,7 @@ const ACTIONS = {
   sheetedit: () => { const p = product(opened); $("sheet").close(); $("f-g").disabled = false; openForm({ type: "product", id: p.id }, p); },
   back: (b) => change(() => call("POST", `/api/queue/${b.dataset.v}/ignore`), "Le produit reste en stock",
     () => change(() => call("POST", `/api/queue/${b.dataset.v}/restore`), "Le produit est de nouveau sorti")),
+  resume: (b) => change(() => call("POST", `/api/queue/${b.dataset.v}/restore`), "Passage remis dans À valider"),
   gone: (b) => {
     const { name, brand, group: shelf, quantity } = data.away.find((p) => `${p.session_id}/${p.item}` === b.dataset.v);
     change(() => call("POST", `/api/queue/${b.dataset.v}/accept`, { name, brand, group: shelf, quantity, direction: "out" }),

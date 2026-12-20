@@ -203,7 +203,7 @@ class Stock:
 
     def inventory(self) -> dict:
         result = {"configured": self.grocy is not None, "reachable": False, "updated_at": self.clock(),
-                  "groups": list(GROUPS), "products": [], "queue": [], "away": [], "history": [],
+                  "groups": list(GROUPS), "products": [], "queue": [], "away": [], "filed": [], "history": [],
                   "away_minutes": self.away_minutes(), "away_choices": AWAY_CHOICES, "auto_add": self.auto_add(),
                   "brands": {"model": self.brands.decider is not None, "error": self.brands.error, "proposals": []}}
         if not self.grocy:
@@ -219,7 +219,8 @@ class Stock:
         by_id = {p["id"]: p for p in products}
         result["groups"] += sorted({p["group"] for p in products} - set(GROUPS))
         result["products"] = [{k: p[k] for k in ("id", "name", "brand", "group", "amount")} for p in products]
-        result["queue"], away, _ = self._sort(ledger, products)
+        result["queue"], away, _, filed = self._sort(ledger, products)
+        result["filed"] = filed[::-1][:HISTORY]
         result["away"] = [{k: v for k, v in entry.items() if k != "key"} for entry in away]
         result["brands"]["proposals"] = self._proposals(products)
         for move in ledger["moves"][:HISTORY]:
@@ -243,15 +244,19 @@ class Stock:
                 found.append({"id": p["id"], "name": p["name"], "before": p["brand"], "after": right})
         return found
 
-    def _sort(self, ledger: dict, products: list[dict]) -> tuple[list[dict], list[dict], list[str]]:
+    def _sort(self, ledger: dict, products: list[dict]) -> tuple[list[dict], list[dict], list[str], list[dict]]:
         """Split the passages without a decision: those waiting for someone, the products that left and may
-        come back, and the keys of those that did come back."""
-        queue, away, back = [], [], []
+        come back, the keys of those that did come back, and the exits filed without a question.
+
+        An exit without a brand says too little to touch the stock, and asking each time is a chore: it is
+        only listed in the history, where someone can take it up again."""
+        queue, away, back, filed = [], [], [], []
         minutes = self.away_minutes()
         for p in self._waiting(ledger, products):
             key, sure = f"{p['session_id']}/{p['item']}", p["confidence"] >= AUTO_CONFIDENCE
+            vague = p["direction"] == "out" and not p["brand"] and key not in ledger.get("asked", [])
             if not minutes or not sure or not products:
-                queue.append(p)
+                (filed if vague else queue).append(p)
                 continue
             # Seen again: it came back. Even if the model says "out": it cannot leave twice.
             seen = recognise([e["known"] for e in away if e["at"] < p["at"]], p, p["brand"], coming_back=True)
@@ -259,6 +264,9 @@ class Stock:
             if entry and (p["direction"] != "out" or entry["quantity"] >= seen["amount"]):
                 away.remove(entry)
                 back += [entry["key"], key]
+                continue
+            if vague:
+                filed.append(p)
                 continue
             known = recognise([x for x in products if x["amount"] > 0], p, p["brand"])
             if p["direction"] != "out" or not known or entry or p["quantity"] > known["amount"] \
@@ -268,7 +276,7 @@ class Stock:
             away.append({"key": key, "known": known, "product_id": known["id"], "name": known["name"],
                          "brand": known["brand"], "group": known["group"], "until": p["at"] + minutes * 60,
                          **{k: p[k] for k in ("session_id", "item", "at", "quantity", "image")}})
-        return queue, [{k: v for k, v in e.items() if k != "known"} for e in away], back
+        return queue, [{k: v for k, v in e.items() if k != "known"} for e in away], back, filed
 
     def _waiting(self, ledger: dict, products: list[dict]) -> list[dict]:
         root, queue = self.data_dir / "sessions", []
@@ -332,10 +340,12 @@ class Stock:
     def restore(self, session_id: str, item: int) -> None:
         with self.lock:
             ledger, key = self._open(session_id, item)
-            if ledger["decisions"].get(key) == "ignored":
+            decision = ledger["decisions"].get(key)
+            if decision == "ignored":
                 del ledger["decisions"][key]
-                self._ask(ledger, key)
-                self._save(ledger)
+            if decision is None or decision == "ignored" and self._items(ledger, session_id)[item]["direction"] == "in":
+                self._ask(ledger, key)  # filed, or an entry that must not be added alone
+            self._save(ledger)
 
     # --- by hand ---
 
@@ -394,7 +404,7 @@ class Stock:
         with self.lock:
             ledger = self._ready()
             products = self.grocy.products()
-            _, away, back = self._sort(ledger, products)
+            _, away, back, _ = self._sort(ledger, products)
             for key in back:
                 self._decide(ledger, key, "returned")
             if back:
