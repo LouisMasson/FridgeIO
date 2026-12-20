@@ -4,6 +4,16 @@
 
 > **Statut : preuve de concept.** La capture et la reconnaissance fonctionnent et ont été mesurées sur un banc d'essai, hors cuisine. Le lien avec Grocy est codé et testé avec un Grocy simulé ; les essais devant un vrai frigo sont en cours. Voir [les résultats](docs/resultats.md).
 
+## Aperçu sur mobile
+
+| À valider | Mon frigo | Historique |
+|:---:|:---:|:---:|
+| [![Entrée de lait proposée, de deux à trois briques](docs/screenshots/validation.png)](docs/screenshots/validation.png) | [![Neuf produits sur trois étagères avec leurs quantités](docs/screenshots/frigo.png)](docs/screenshots/frigo.png) | [![Entrées et sorties par jour avec possibilité d’annuler](docs/screenshots/historique.png)](docs/screenshots/historique.png) |
+
+Ces captures utilisent des données fictives. Une illustration remplace la photo de la caméra. [Voir aussi les écrans en mode sombre](docs/utilisation.md#mode-sombre).
+
+## Du passage au stock
+
 ```
 Caméra RTSP ──► go2rtc ──► capture ─────────► 16 images ──► Gemini ──────────────► page de vérification
 (maison)        (relais)   (mouvement dans      par          (produit, marque,       └─► Grocy, après validation
