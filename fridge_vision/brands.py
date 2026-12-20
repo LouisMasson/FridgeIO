@@ -149,6 +149,10 @@ class Brands:
             return close
         return book["answers"].get(self._question(name, brand))
 
+    def known(self, brand: str) -> bool:
+        """A brand of the list, or one confirmed by hand."""
+        return norm(brand) in KNOWN or norm(brand) in {norm(b) for b in self._read()["learnt"].values() if b}
+
     def learn(self, read: str, right: str) -> None:
         """Remember a correction made by hand. A real brand that was misread says nothing general."""
         if right and norm(read) not in KNOWN and norm(read) not in ("", norm(right)):

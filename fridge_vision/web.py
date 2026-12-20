@@ -63,7 +63,8 @@ class CaptureState(BaseModel):
 
 
 class Preferences(BaseModel):
-    away_minutes: Literal[AWAY_CHOICES]
+    away_minutes: Literal[AWAY_CHOICES] | None = None
+    auto_add: bool | None = None
 
 
 class Suggestion(BaseModel):
@@ -244,7 +245,8 @@ def create_app(data_dir: Path, password: str, stock: Stock | None = None) -> Fas
 
     @app.put("/api/settings")
     def set_preferences(body: Preferences):
-        write_json(data_dir / "settings.json", body.model_dump())
+        path = data_dir / "settings.json"
+        write_json(path, {**(read_json(path) or {}), **body.model_dump(exclude_none=True)})
         return {"ok": True}
 
     @app.post("/api/products/{product_id}/brand")

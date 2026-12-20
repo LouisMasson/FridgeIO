@@ -8,7 +8,8 @@ const VIEWS = {
   historique: ["Historique", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'],
   reglages: ["Réglages", ""],
 };
-const SOURCES = { camera: "Caméra, validé", manual: "À la main", auto: "Retiré automatiquement" };
+const SOURCES = { camera: "Caméra, validé", manual: "À la main" };
+const source = (m) => m.source === "auto" ? (m.delta > 0 ? "Ajouté automatiquement" : "Retiré automatiquement") : SOURCES[m.source];
 
 let data = null;         // last answer of /api/inventory
 let trials = null;       // last answer of /api/state, for the settings screen
@@ -191,7 +192,7 @@ function historyScreen() {
       html += `${shown ? "</ul>" : ""}<h3>${day(m.at)}</h3><ul>`;
       shown = day(m.at);
     }
-    const sub = `${m.brand ? `${m.brand}, ` : ""}${m.delta > 0 ? "+" : "−"}${Math.abs(m.delta)}, ${time(m.at)}, ${SOURCES[m.source]}`;
+    const sub = `${m.brand ? `${m.brand}, ` : ""}${m.delta > 0 ? "+" : "−"}${Math.abs(m.delta)}, ${time(m.at)}, ${source(m)}`;
     html += row(m.name, data.products.find((p) => same(p, m))?.group, sub, m.undone ? '<span class="sub">Annulé</span>'
       : `<button data-a="undo" data-v="${m.id}"${busy ? " disabled" : ""}>Annuler</button>`, m.undone);
   }
@@ -219,6 +220,8 @@ function settingsScreen() {
   const state = data.paused ? "En pause, rien n’est filmé" : trials && !trials.connected ? "Non connectée" : "Elle filme le frigo";
   return `<h3>Caméra</h3><div class="row"><p class="eff">${state}</p><button class="sw ${data.paused ? "go" : ""}" data-a="pause"${busy ? " disabled" : ""}>` +
     `${data.paused ? "Reprendre" : "Mettre en pause"}</button></div><h3>Précision des essais</h3>${scores}` +
+    `<h3>Produits qui entrent</h3><p class="sub">Un nouveau produit dont la marque est connue est ajouté tout seul. Les autres passent dans À valider.</p>` +
+    `<div class="chips wrap">${[[1, "Ajout automatique"], [0, "Toujours demander"]].map(([v, text]) => `<button data-a="auto" data-v="${v}" aria-pressed="${Boolean(v) === data.auto_add}"${busy ? " disabled" : ""}>${text}</button>`).join("")}</div>` +
     `<h3>Produits sortis</h3><p class="sub">Un produit sorti et pas revenu est retiré du stock après ce délai. En cas de doute, il passe dans À valider.</p>` +
     `<div class="chips wrap">${data.away_choices.map((m) => `<button data-a="delay" data-v="${m}" aria-pressed="${m === data.away_minutes}"${busy ? " disabled" : ""}>${!m ? "Jamais" : m < 60 ? `${m} min` : `${m / 60} h`}</button>`).join("")}</div>` +
     brandList() +
@@ -347,6 +350,7 @@ const ACTIONS = {
     change(() => call("POST", `/api/queue/${b.dataset.v}/accept`, { name, brand, group: shelf, quantity, direction: "out" }),
       `${name} : retiré`, (r) => undoMove(r.booking_id));
   },
+  auto: (b) => change(() => call("PUT", "/api/settings", { auto_add: b.dataset.v === "1" }), "Réglage enregistré"),
   delay: (b) => change(() => call("PUT", "/api/settings", { away_minutes: Number(b.dataset.v) }), "Délai enregistré"),
   brand: (b) => change(() => call("POST", `/api/products/${b.dataset.v}/brand`, { apply: Boolean(b.dataset.d) }), b.dataset.d ? "Marque corrigée" : "Marque gardée"),
   brands: () => change(async () => {
