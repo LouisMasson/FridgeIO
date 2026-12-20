@@ -15,6 +15,16 @@ La page d'accueil montre le frigo. Le tracé de la zone et les essais sont dans 
 
 Un produit déjà connu garde son groupe : le changer depuis sa fiche.
 
+## Mode sombre
+
+Dans **Mon frigo**, passe en **Liste** pour filtrer les produits par groupe ou touche un produit sur une étagère pour ajuster sa quantité. Dans **À valider**, utilise **Corriger** pour modifier la fiche avant de confirmer le passage.
+
+| Filtrer le stock | Ajuster la quantité | Corriger une détection |
+|:---:|:---:|:---:|
+| [![Liste filtrée sur les produits laitiers](screenshots/liste.png)](screenshots/liste.png) | [![Fiche des pommes avec boutons plus et moins](screenshots/quantite.png)](screenshots/quantite.png) | [![Formulaire de correction du lait avant validation](screenshots/correction.png)](screenshots/correction.png) |
+
+Les captures utilisent un stock fictif. [Voir les trois écrans principaux en mode clair](../README.md#aperçu-sur-mobile).
+
 ## 1. Cadrer la caméra et tracer la zone
 
 1. Fixer la caméra au-dessus de la porte du frigo, l'objectif vers le bas.
