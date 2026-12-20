@@ -179,7 +179,7 @@ function fridgeScreen() {
   if (!all.length) return top + nothing("Ton frigo est vide", "Touche Ajouter pour commencer l’inventaire.");
   const shelves = data.groups.map((g) => [g, all.filter((p) => p.group === g)]).filter(([, list]) => list.length);
   return `${top}<div class="fridge"><div class="in">${shelves.map(([g, list]) => `<section class="shelf"><h3>${esc(g)}<span>${units(list)}</span></h3>` +
-    `<div class="items">${list.map((p) => `<button data-a="see" data-v="${p.id}"><b>${p.amount}</b>${drawing(p.name, p.group)}${esc(p.name)}` +
+    `<div class="items">${list.map((p) => `<button data-a="see" data-v="${p.id}"><span class="ic">${drawing(p.name, p.group)}<b>${p.amount}</b></span>${esc(p.name)}` +
       `<small class="${p.brand ? "" : "miss"}">${esc(p.brand || "Marque à ajouter")}</small></button>`).join("")}</div></section>`).join("")}</div></div>`;
 }
 

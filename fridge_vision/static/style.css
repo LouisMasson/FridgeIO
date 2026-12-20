@@ -29,7 +29,7 @@ nav b{background:var(--lemon);color:#1c2422;border-radius:99px;padding:0 7px;fon
 h2{font-size:27px;line-height:1.1;margin:18px 0 2px;font-weight:700;overflow-wrap:anywhere;letter-spacing:-0.02em}
 .sub{margin:0;color:var(--mute)}
 .seg{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--soft);border-radius:16px;padding:5px;margin:14px 0 10px}
-.seg button{background:none;color:var(--mute)}.seg [aria-pressed=true]{background:var(--lemon);color:#1c2422}
+.seg button{background:none;color:var(--mute)}.seg [aria-pressed=true]{background:var(--ink);color:var(--bg)}
 .row{display:flex;align-items:center;gap:12px}
 .qty{display:flex;align-items:center;gap:4px;flex:none}.qty output{min-width:30px;text-align:center;font-size:20px;font-weight:700}
 .eff{flex:1;margin:0}.eff.warn{color:var(--bad)}
@@ -44,7 +44,8 @@ h2{font-size:27px;line-height:1.1;margin:18px 0 2px;font-weight:700;overflow-wra
 .items{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:4px;align-items:end}
 .items button{background:none;padding:6px 4px 10px;display:grid;justify-items:center;align-content:end;position:relative;font-size:14px;line-height:1.2;overflow-wrap:anywhere;height:100%;transition:background .15s ease,transform .1s ease}
 .items button:hover{background:var(--soft)}.items svg{width:66px;height:66px}.items small{color:var(--mute);font-size:13px;font-weight:500;margin-top:2px}.items small.miss{color:var(--bad)}
-.items b{position:absolute;top:2px;right:8px;background:var(--lemon);color:#1c2422;border-radius:99px;min-width:28px;padding:2px 7px;font-size:15px;font-weight:700}
+.items .ic{position:relative;display:grid;place-items:center}
+.items .ic b{position:absolute;top:-4px;right:-6px;background:var(--lemon);color:#1c2422;border-radius:99px;min-width:28px;padding:2px 7px;font-size:15px;font-weight:700;box-shadow:0 0 0 2px var(--card)}
 .big{display:flex;align-items:center;justify-content:space-between;margin:6px 0 16px}.big output{font-size:34px;min-width:60px}
 /* listes */
 .tools{display:flex;gap:10px;padding:16px 0 10px;position:sticky;top:0;background:var(--bg);z-index:1}.tools .go{flex:none}
