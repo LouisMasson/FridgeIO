@@ -115,7 +115,7 @@ function effect(p) {
 const row = (name, group, sub, right, off) => `<li class="${off ? "off" : ""}">${drawing(name, group)}<div class="t"><b>${esc(name)}</b>` +
   `<small>${esc(sub)}</small></div>${right}</li>`;
 const nothing = (title, text, more = "") => `<div class="empty"><svg viewBox="0 0 100 100" aria-hidden="true">` +
-  `<rect x="26" y="6" width="48" height="86" rx="8" fill="#8fb4ff"/><rect x="31" y="11" width="38" height="28" rx="4" fill="#fff"/>` +
+  `<rect x="26" y="6" width="48" height="86" rx="8" fill="#8fd4b8"/><rect x="31" y="11" width="38" height="28" rx="4" fill="#fff"/>` +
   `<rect x="31" y="43" width="38" height="43" rx="4" fill="#fff"/></svg><h2>${title}</h2><p class="sub">${text}</p>${more}</div>`;
 
 function queueScreen() {
