@@ -9,6 +9,7 @@ La page d'accueil montre le frigo. Le tracé de la zone et les essais sont dans 
 - **Historique** : chaque mouvement fait ici peut être annulé. Un passage annulé revient dans la file. Les changements faits directement dans Grocy n'y figurent pas.
 - **Sortis du frigo** (en haut de Mon frigo) : les produits sortis et pas encore revenus. **Remis** les garde en stock, **Retirer** les enlève tout de suite. Sans réponse, ils sont retirés à l'heure indiquée, et l'Historique permet d'annuler. Si on sort un lot et qu'on en remet une partie, tout est considéré comme revenu.
 - **Sorties sans marque** : elles apparaissent dans l'Historique (« stock inchangé ») au lieu d'attendre une validation. **Reprendre** les remet dans À valider, par exemple si le sens lu est faux. Un produit sans marque terminé se retire donc à la main.
+- **Produits de la porte** : un produit déjà en stock, ignoré deux fois de suite, est rangé tout seul dans l'Historique (« déjà en stock ») au lieu d'être redemandé à chaque ouverture. **Reprendre** le remet dans À valider, et un vrai rachat reste rattrapable depuis l'Historique.
 - **Ajout automatique** : un nouveau produit de marque connue est ajouté seul, environ une minute après son passage. L'Historique permet de l'annuler, et **Toujours demander** (Réglages) coupe cette fonction.
 - **Réglages** : délai avant retrait (ou « Jamais ») et corrections de marques proposées.
 - **Réglages** : mettre la caméra en pause. Rien n'est alors lu ni gardé, même après un redémarrage.

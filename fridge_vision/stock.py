@@ -30,6 +30,7 @@ ADD_AFTER = 60          # seconds before a new product is added alone: the next 
 SAME_PRODUCT = 600      # two readings this close, same kind but another brand: one of them is probably wrong
 BLIND_SECONDS = 60      # a longer cut of the camera can hide a return
 SILENT_SECONDS = 300    # so can a longer stop of this service
+IGNORE_AFTER = 2        # a product already in stock, ignored by hand this many times, is filed alone
 
 
 class StockError(Exception):
@@ -192,7 +193,8 @@ class Stock:
         self.lock = threading.Lock()  # the page runs in one process: one change at a time
         if grocy and not self.path.is_file():
             # Openings recorded before the link was made are trials: they never enter the queue.
-            self._save({"since": clock(), "next_id": 1, "moves": [], "decisions": {}, "items": {}, "pending": None})
+            self._save({"since": clock(), "next_id": 1, "moves": [], "decisions": {}, "items": {},
+                        "pending": None, "ignored": {}})
 
     @classmethod
     def from_env(cls, data_dir: Path, env=os.environ) -> "Stock":
@@ -255,6 +257,9 @@ class Stock:
         for p in self._waiting(ledger, products):
             key, sure = f"{p['session_id']}/{p['item']}", p["confidence"] >= AUTO_CONFIDENCE
             vague = p["direction"] == "out" and not p["brand"] and key not in ledger.get("asked", [])
+            if key in ledger.get("door", []) and key not in ledger.get("asked", []):
+                filed.append(p)
+                continue
             if not minutes or not sure or not products:
                 (filed if vague else queue).append(p)
                 continue
@@ -269,6 +274,10 @@ class Stock:
                 filed.append(p)
                 continue
             known = recognise([x for x in products if x["amount"] > 0], p, p["brand"])
+            if p["direction"] in ("in", "unknown") and known and key not in ledger.get("asked", []) \
+                    and ledger.get("ignored", {}).get(str(known["id"]), 0) >= IGNORE_AFTER:
+                filed.append(p)  # a door product ignored twice: filed without asking, stock untouched
+                continue
             if p["direction"] != "out" or not known or entry or p["quantity"] > known["amount"] \
                     or key in ledger.get("asked", []):
                 queue.append(p)
@@ -327,14 +336,23 @@ class Stock:
                 raise StockError(409, "Ce produit n’est pas dans le stock.")
             product = self._ensure(product, name, brand, group)
             self.brands.learn(self._items(ledger, session_id)[item]["brand"], brand)
-            return self._move(ledger, product, quantity if direction == "in" else -quantity, "camera", passage=key)
+            move = self._move(ledger, product, quantity if direction == "in" else -quantity, "camera", passage=key)
+            self._reset_ignored(ledger, product["id"])  # a real entry stops the "door product" guess
+            self._save(ledger)
+            return move
 
     def ignore(self, session_id: str, item: int) -> None:
         with self.lock:
             ledger, key = self._open(session_id, item)
             if ledger["decisions"].get(key, "ignored") != "ignored":
                 raise StockError(409, "Ce passage est déjà validé.")
+            if key in ledger["decisions"]:
+                return  # pressed twice: counted once
             self._decide(ledger, key, "ignored")
+            if self._items(ledger, session_id)[item]["direction"] != "out" \
+                    and (known := self._recognised(ledger, session_id, item, self._products())):
+                ignored = ledger.setdefault("ignored", {})
+                ignored[str(known["id"])] = ignored.get(str(known["id"]), 0) + 1
             self._save(ledger)
 
     def restore(self, session_id: str, item: int) -> None:
@@ -345,6 +363,8 @@ class Stock:
                 del ledger["decisions"][key]
             if decision is None or decision == "ignored" and self._items(ledger, session_id)[item]["direction"] == "in":
                 self._ask(ledger, key)  # filed, or an entry that must not be added alone
+            if known := self._recognised(ledger, session_id, item, self._products()):
+                self._reset_ignored(ledger, known["id"])  # taken up again: the next passages are asked
             self._save(ledger)
 
     # --- by hand ---
@@ -404,7 +424,13 @@ class Stock:
         with self.lock:
             ledger = self._ready()
             products = self.grocy.products()
-            _, away, back, _ = self._sort(ledger, products)
+            _, away, back, filed = self._sort(ledger, products)
+            # Settled for good: once the product is finished, old passages must not come back as new ones.
+            door = ledger.setdefault("door", [])
+            if fresh := [k for p in filed if p["direction"] != "out"
+                         and (k := f"{p['session_id']}/{p['item']}") not in door]:
+                ledger["door"] = [*door, *fresh][-KEPT_MOVES:]
+                self._save(ledger)
             for key in back:
                 self._decide(ledger, key, "returned")
             if back:
@@ -510,6 +536,23 @@ class Stock:
         """From now on this passage only moves the stock if someone says so."""
         ledger["asked"] = [*ledger.get("asked", []), key][-200:]
 
+    def _products(self) -> list[dict]:
+        """The current stock, empty when Grocy is unreachable."""
+        try:
+            return self.grocy.products()
+        except StockError:
+            return []
+
+    def _recognised(self, ledger: dict, session_id: str, item: int, products: list[dict]) -> dict | None:
+        """The in-stock product a passage is about, found by its Grocy id, or None in doubt."""
+        raw = self._items(ledger, session_id)[item]
+        brand = self.brands.clean(raw["product"], raw.get("brand")) or raw.get("brand")
+        return recognise([x for x in products if x["amount"] > 0], raw, brand)
+
+    def _reset_ignored(self, ledger: dict, product_id: int) -> None:
+        """A real entry, a restore or an empty shelf: the "door product" count starts over."""
+        ledger.setdefault("ignored", {}).pop(str(product_id), None)
+
     def _decide(self, ledger: dict, key: str, decision) -> None:
         session_id = key.split("/")[0]
         ledger["items"].setdefault(session_id, self._items(ledger, session_id))
@@ -559,6 +602,9 @@ class Stock:
             self._settle(ledger)
         else:
             self._commit(ledger)
+        if 0 in (product["amount"], product["amount"] + delta):
+            self._reset_ignored(ledger, product["id"])  # finished, or bought again after that
+            self._save(ledger)
         return move["id"]
 
     def _settle(self, ledger: dict) -> None:
