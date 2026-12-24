@@ -194,7 +194,10 @@ function historyScreen() {
       shown = day(m.at);
     }
     if (m.session_id) {
-      html += row(`${m.product} ${m.variant}`.trim(), m.group, `Vu sortir à ${time(m.at)}, sans marque : stock inchangé`,
+      const sub = m.direction === "out"
+        ? `Vu sortir à ${time(m.at)}, sans marque : stock inchangé`
+        : `Vu entrer à ${time(m.at)}, déjà en stock : stock inchangé`;
+      html += row(`${m.product} ${m.variant}`.trim(), m.group, sub,
         `<button data-a="resume" data-v="${m.session_id}/${m.item}"${busy ? " disabled" : ""}>Reprendre</button>`);
       continue;
     }
