@@ -1,7 +1,7 @@
 # Grocy: stock and web interface. Separate stack, so that it survives changes to the capture.
 services:
   grocy:
-    image: linuxserver/grocy:4.7.1
+    image: linuxserver/grocy:4.8.0
     restart: unless-stopped
     environment:
       PUID: "10001"
